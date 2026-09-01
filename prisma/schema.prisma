@@ -203,6 +203,14 @@ model Automation {
   reportShareSlug    String? @unique
   reportShareEnabled Boolean @default(true)
 
+  /// Set only by POST /api/service/capture-flows (this fork's service-token
+  /// route). The caller derives it from the flow's identity — portfolio,
+  /// account, mechanic, keyword, destination — so a repeated call updates the
+  /// flow it already armed instead of arming a second trigger on the same word.
+  /// NULL for every campaign created through the dashboard, and PostgreSQL
+  /// treats NULLs in a unique index as distinct, so those rows are unaffected.
+  serviceIdempotencyKey String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -212,6 +220,7 @@ model Automation {
   trackedLinks     TrackedLink[]
   linkClicks       LinkClick[]
 
+  @@unique([workspaceId, serviceIdempotencyKey])
   @@index([workspaceId])
   @@index([instagramAccountId])
   @@index([postId])
