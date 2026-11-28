@@ -8,7 +8,23 @@
 
 import { Section, Toggle } from "@/components/form-bits";
 
+export interface QuickReplyOption {
+  title: string;
+  reply: string;
+}
+export interface FollowUpStep {
+  delayMinutes: number;
+  message: string;
+}
+
 export interface CampaignExtras {
+  quickReplyQuestion: string;
+  quickReplies: QuickReplyOption[];
+  followUpSteps: FollowUpStep[];
+  followUpStopOnReply: boolean;
+  leadCaptureEnabled: boolean;
+  leadCaptureType: "email" | "phone";
+  leadCapturePrompt: string;
   storyReplyTriggerEnabled: boolean;
   storyMentionTriggerEnabled: boolean;
   smartRepliesEnabled: boolean;
@@ -17,6 +33,13 @@ export interface CampaignExtras {
 }
 
 export const DEFAULT_EXTRAS: CampaignExtras = {
+  quickReplyQuestion: "",
+  quickReplies: [],
+  followUpSteps: [],
+  followUpStopOnReply: true,
+  leadCaptureEnabled: false,
+  leadCaptureType: "email",
+  leadCapturePrompt: "",
   storyReplyTriggerEnabled: false,
   storyMentionTriggerEnabled: false,
   smartRepliesEnabled: false,
@@ -26,6 +49,13 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
   return {
+    quickReplyQuestion: (c.quickReplyQuestion as string | null) ?? "",
+    quickReplies: Array.isArray(c.quickReplies) ? (c.quickReplies as QuickReplyOption[]) : [],
+    followUpSteps: Array.isArray(c.followUpSteps) ? (c.followUpSteps as FollowUpStep[]) : [],
+    followUpStopOnReply: c.followUpStopOnReply !== false,
+    leadCaptureEnabled: Boolean(c.leadCaptureEnabled),
+    leadCaptureType: c.leadCaptureType === "phone" ? "phone" : "email",
+    leadCapturePrompt: (c.leadCapturePrompt as string | null) ?? "",
     storyReplyTriggerEnabled: Boolean(c.storyReplyTriggerEnabled),
     storyMentionTriggerEnabled: Boolean(c.storyMentionTriggerEnabled),
     smartRepliesEnabled: Boolean(c.smartRepliesEnabled),
@@ -55,17 +85,206 @@ function Row({
   );
 }
 
+/** Strip half-filled rows before saving. */
+export function cleanExtras(e: CampaignExtras): CampaignExtras {
+  return {
+    ...e,
+    quickReplies: e.quickReplies
+      .map((q) => ({ title: q.title.trim(), reply: q.reply.trim() }))
+      .filter((q) => q.title && q.reply),
+    followUpSteps: e.followUpSteps
+      .map((s) => ({ delayMinutes: s.delayMinutes, message: s.message.trim() }))
+      .filter((s) => s.message),
+  };
+}
+
 export default function CampaignExtrasPanel({
   value,
   onChange,
+  followUpEnabled,
+  firstFollowUpDelay,
 }: {
   value: CampaignExtras;
   onChange: (next: CampaignExtras) => void;
+  followUpEnabled: boolean;
+  firstFollowUpDelay: number;
 }) {
   const set = (patch: Partial<CampaignExtras>) => onChange({ ...value, ...patch });
+  const totalMinutes =
+    firstFollowUpDelay + value.followUpSteps.reduce((t, s) => t + s.delayMinutes, 0);
+  const setStep = (i: number, patch: Partial<FollowUpStep>) =>
+    set({ followUpSteps: value.followUpSteps.map((s, idx) => (idx === i ? { ...s, ...patch } : s)) });
+  const setQuick = (i: number, patch: Partial<QuickReplyOption>) =>
+    set({ quickReplies: value.quickReplies.map((q, idx) => (idx === i ? { ...q, ...patch } : q)) });
 
   return (
     <>
+      <Section title="Ask for their email or phone">
+        <Row
+          label="ask for it before sending the link"
+          on={value.leadCaptureEnabled}
+          onToggle={() => set({ leadCaptureEnabled: !value.leadCaptureEnabled })}
+        />
+        {value.leadCaptureEnabled && (
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              {(["email", "phone"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => set({ leadCaptureType: k })}
+                  aria-pressed={value.leadCaptureType === k}
+                  className={`rounded-lg border px-3 py-1.5 text-sm ${
+                    value.leadCaptureType === k
+                      ? "border-accent bg-accent/5 text-foreground"
+                      : "border-border text-muted"
+                  }`}
+                >
+                  {k === "email" ? "Email" : "Phone number"}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={value.leadCapturePrompt}
+              onChange={(e) => set({ leadCapturePrompt: e.target.value })}
+              placeholder={
+                value.leadCaptureType === "email"
+                  ? "Before I send it over, what's the best email for you? I'll send the link there too."
+                  : "Before I send it over, what's the best phone number for you?"
+              }
+              rows={2}
+              maxLength={640}
+              className={`${inputClass} resize-none`}
+            />
+            <p className="text-xs text-muted">
+              We check what they type. If it isn&apos;t a real{" "}
+              {value.leadCaptureType === "email" ? "email" : "number"}, we ask once
+              more, then send the link anyway.
+              {value.leadCaptureType === "email" &&
+                " Emails also get the link by email. Find everyone on the Leads page."}
+            </p>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Quick-reply buttons">
+        <p className="text-xs text-muted">
+          A question with tap-to-answer buttons, sent right after the link. Each
+          button gets its own reply. Up to 13 buttons, 20 characters each.
+        </p>
+        <input
+          value={value.quickReplyQuestion}
+          onChange={(e) => set({ quickReplyQuestion: e.target.value })}
+          placeholder="Want the advanced version too?"
+          maxLength={640}
+          className={inputClass}
+        />
+        {value.quickReplies.map((q, i) => (
+          <div key={i} className="flex flex-col gap-2 rounded-lg border border-border p-2 sm:flex-row">
+            <input
+              value={q.title}
+              onChange={(e) => setQuick(i, { title: e.target.value })}
+              placeholder="Button"
+              maxLength={20}
+              className={`${inputClass} sm:w-40`}
+              aria-label={`Button ${i + 1}`}
+            />
+            <input
+              value={q.reply}
+              onChange={(e) => setQuick(i, { reply: e.target.value })}
+              placeholder="What they get when they tap it"
+              maxLength={1000}
+              className={inputClass}
+              aria-label={`Reply ${i + 1}`}
+            />
+            <button
+              type="button"
+              onClick={() => set({ quickReplies: value.quickReplies.filter((_, idx) => idx !== i) })}
+              className="shrink-0 rounded px-2 py-1 text-xs text-muted hover:text-error"
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        {value.quickReplies.length < 13 && (
+          <button
+            type="button"
+            onClick={() => set({ quickReplies: [...value.quickReplies, { title: "", reply: "" }] })}
+            className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+          >
+            + Add a button
+          </button>
+        )}
+      </Section>
+
+      <Section title="More follow-ups">
+        {!followUpEnabled ? (
+          <p className="text-xs text-muted">
+            Turn on the follow-up message above to add more.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {value.followUpSteps.map((s, i) => (
+              <div key={i} className="space-y-2 rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  Then, after
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={s.delayMinutes}
+                    onChange={(e) =>
+                      setStep(i, {
+                        delayMinutes: Math.max(0, Math.min(1440, Math.floor(Number(e.target.value) || 0))),
+                      })
+                    }
+                    className="w-20 rounded-lg border border-border bg-surface px-2 py-1 text-sm text-foreground focus:border-accent/40 focus:outline-none"
+                    aria-label={`Minutes before follow-up ${i + 2}`}
+                  />
+                  minutes
+                  <button
+                    type="button"
+                    onClick={() => set({ followUpSteps: value.followUpSteps.filter((_, idx) => idx !== i) })}
+                    className="ml-auto rounded px-2 py-1 text-xs text-muted hover:text-error"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <textarea
+                  value={s.message}
+                  onChange={(e) => setStep(i, { message: e.target.value })}
+                  placeholder="A quick tip to get the most out of it"
+                  rows={2}
+                  maxLength={1000}
+                  className={`${inputClass} resize-none`}
+                />
+              </div>
+            ))}
+            {value.followUpSteps.length < 5 && (
+              <button
+                type="button"
+                onClick={() =>
+                  set({ followUpSteps: [...value.followUpSteps, { delayMinutes: 60, message: "" }] })
+                }
+                className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+              >
+                + Add another follow-up
+              </button>
+            )}
+            <Row
+              label="stop when they write back"
+              on={value.followUpStopOnReply}
+              onToggle={() => set({ followUpStopOnReply: !value.followUpStopOnReply })}
+            />
+            <p className={`text-xs ${totalMinutes > 1410 ? "text-error" : "text-muted"}`}>
+              All follow-ups go out within {Math.floor(totalMinutes / 60)} h {totalMinutes % 60} min.
+              Instagram only allows messages up to 24 hours after their last message, so
+              the total must stay under 23½ hours.
+            </p>
+          </div>
+        )}
+      </Section>
+
       <Section title="Stories">
         <Row
           label="also reply when someone answers your story with these words"

@@ -19,6 +19,7 @@ import PostPicker from "@/components/post-picker";
 import CampaignPreview, { type PreviewTab } from "@/components/campaign-preview";
 import { Section, Toggle } from "@/components/form-bits";
 import CampaignExtrasPanel, {
+  cleanExtras,
   DEFAULT_EXTRAS,
   extrasFromCampaign,
   type CampaignExtras,
@@ -399,7 +400,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       followUpMessage: followUpEnabled ? followUpMessage.trim() : "",
       followUpDelayMinutes: followUpEnabled ? followUpDelayMinutes : 0,
       isActive: activeValue,
-      ...extras,
+      ...cleanExtras(extras),
     };
 
     try {
@@ -952,7 +953,12 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           </div>
         </Section>
 
-        <CampaignExtrasPanel value={extras} onChange={setExtras} />
+        <CampaignExtrasPanel
+          value={extras}
+          onChange={setExtras}
+          followUpEnabled={followUpEnabled}
+          firstFollowUpDelay={followUpEnabled ? followUpDelayMinutes : 0}
+        />
       </div>
 
       {/* Right: preview */}

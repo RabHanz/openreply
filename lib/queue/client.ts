@@ -55,6 +55,11 @@ export interface ProcessFollowUpJob {
   userId: string;
   automationId: string;
   commenterName?: string | null;
+  // 0 is the campaign's first follow-up, 1.. its followUpSteps. Missing on jobs
+  // queued before sequences existed: step 0.
+  step?: number;
+  // When the previous message went out; a reply after this stops the sequence.
+  sentAfter?: string;
 }
 
 // An inbound DM from a user. Campaigns with `dmTriggerEnabled` whose keywords

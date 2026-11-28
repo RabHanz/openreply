@@ -159,6 +159,7 @@ model InstagramAccount {
   followerSnapshots FollowerSnapshot[]
   contacts          Contact[]
   smartReplies      SmartReply[]
+  leads             Lead[]
 
   @@index([workspaceId])
 }
@@ -179,6 +180,10 @@ model Contact {
   /// Their last message, button tap or mention: Instagram's 24-hour window
   /// runs from here, and follow-ups stop when it moves.
   lastInboundAt      DateTime?
+  /// Waiting for this person to type an email or phone for this campaign.
+  awaitingLeadAutomationId String?
+  awaitingLeadAttempts     Int       @default(0)
+  awaitingLeadSince        DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -241,6 +246,19 @@ model Automation {
   // Minutes to wait after the link is delivered before sending the follow-up.
   // 0 sends it right away.
   followUpDelayMinutes Int @default(0)
+  // More follow-ups after the first: [{ delayMinutes, message }], each delay
+  // counted from the message before it. All of them stay inside the 24-hour
+  // window, and the sequence stops when the person writes back.
+  followUpSteps       Json    @default("[]")
+  followUpStopOnReply Boolean @default(true)
+  // Quick-reply buttons sent right after the link: a question and up to 13
+  // { title, reply } buttons; a tap gets that reply.
+  quickReplyQuestion String?
+  quickReplies       Json    @default("[]")
+  // Ask for an email or phone number before sending the link, and keep it.
+  leadCaptureEnabled Boolean @default(false)
+  leadCaptureType    String  @default("email")
+  leadCapturePrompt  String?
   publicReplyEnabled Boolean @default(false)
   publicReplyMessage String?
   publicReplyMessages String[] @default([])
@@ -309,6 +327,25 @@ model SmartReply {
   @@unique([automationId, commentId])
   @@index([instagramAccountId, createdAt])
   @@index([workspaceId, status])
+}
+
+/// An email or phone number someone typed into a DM to get a campaign's link.
+model Lead {
+  id                 String   @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String
+  automationId       String?
+  igsid              String
+  username           String?
+  kind               String
+  value              String
+  emailSentAt        DateTime?
+  createdAt          DateTime @default(now())
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([instagramAccountId, igsid, kind, value])
+  @@index([workspaceId, createdAt])
 }
 
 model DmLog {

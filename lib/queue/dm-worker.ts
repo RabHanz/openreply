@@ -24,6 +24,7 @@ import {
   sendPrivateReply,
   sendPrivateReplyWithButton,
   sendPrivateReplyWithLinkButton,
+  sendQuickReplies,
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
@@ -33,7 +34,22 @@ import {
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
-import { isAutomationPaused, recordInbound } from "@/lib/contacts";
+import {
+  getAwaitingLead,
+  getLastInbound,
+  isAutomationPaused,
+  recordInbound,
+  setAwaitingLead,
+  type AwaitingLead,
+} from "@/lib/contacts";
+import { windowFromLastInbound } from "@/lib/messaging/window";
+import {
+  extractLead,
+  LEAD_PROMPT_DEFAULT,
+  LEAD_RETRY,
+  type LeadKind,
+} from "@/lib/leads";
+import { sendLeadEmail } from "@/lib/email/lead-resource";
 import { decideSmartReply, type SmartDecision } from "@/lib/smart/decide";
 import { redisSmartStore } from "@/lib/smart/store";
 import {
@@ -189,6 +205,232 @@ async function sendRevealDirectMessage(
       throw buttonError;
     }
   }
+}
+
+type FollowUpStep = { delayMinutes: number; message: string };
+type QuickReplyOption = { title: string; reply: string };
+
+type FlowAutomation = RevealAutomation & {
+  id: string;
+  workspaceId: string;
+  instagramAccountId: string;
+  followUpEnabled: boolean;
+  followUpMessage: string | null;
+  followUpDelayMinutes: number;
+  quickReplyQuestion: string | null;
+  quickReplies: unknown;
+  leadCaptureEnabled: boolean;
+  leadCaptureType: string;
+  leadCapturePrompt: string | null;
+  instagramAccount: {
+    instagramId: string;
+    username: string;
+    leadEmailFromName: string | null;
+    leadEmailLogoUrl: string | null;
+    leadEmailColor: string | null;
+  };
+};
+
+/**
+ * What happens once the link is delivered in an open conversation: the
+ * quick-reply question (if the campaign has one), then the first follow-up,
+ * scheduled as its own delayed job.
+ */
+async function afterReveal(
+  accessToken: string,
+  automation: FlowAutomation,
+  userId: string,
+  commenterName: string | null
+): Promise<void> {
+  const options = (automation.quickReplies as QuickReplyOption[] | null) ?? [];
+  if (automation.quickReplyQuestion?.trim() && options.length > 0) {
+    try {
+      await sendQuickReplies(
+        accessToken,
+        automation.instagramAccount.instagramId,
+        userId,
+        renderMessageWithoutLink({ message: automation.quickReplyQuestion, commenterName }),
+        options.map((o, i) => ({ title: o.title, payload: `qr:${automation.id}:${i}` }))
+      );
+    } catch (error) {
+      console.log("[DM Worker] Quick replies not sent:", formatError(error));
+    }
+  }
+  if (automation.followUpEnabled && automation.followUpMessage?.trim()) {
+    // The deterministic job id dedupes repeat taps to one sequence per person.
+    await getDMQueue().add(
+      FOLLOWUP_JOB_NAME,
+      {
+        instagramAccountId: automation.instagramAccount.instagramId,
+        userId,
+        automationId: automation.id,
+        commenterName,
+        step: 0,
+        sentAfter: new Date().toISOString(),
+      },
+      {
+        delay: Math.max(0, automation.followUpDelayMinutes ?? 0) * 60_000,
+        jobId: `followup_${automation.id}_${userId}`,
+      }
+    );
+  }
+}
+
+/**
+ * Send the campaign's link, or, when it captures leads, ask for the email or
+ * phone first; the answer comes back as a DM (see handleLeadAnswer).
+ */
+async function deliverOrAskForLead(
+  accessToken: string,
+  automation: FlowAutomation,
+  userId: string,
+  commenterName: string | null,
+  context: string
+): Promise<void> {
+  if (automation.leadCaptureEnabled) {
+    const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+    await sendDirectMessage(
+      accessToken,
+      automation.instagramAccount.instagramId,
+      userId,
+      renderMessageWithoutLink({
+        message: automation.leadCapturePrompt || LEAD_PROMPT_DEFAULT[kind],
+        commenterName,
+      })
+    );
+    await setAwaitingLead(automation.instagramAccountId, userId, automation.id);
+    return;
+  }
+  await sendRevealDirectMessage(accessToken, automation, userId, commenterName, context);
+  await afterReveal(accessToken, automation, userId, commenterName);
+}
+
+const FLOW_INCLUDE = {
+  instagramAccount: true,
+  workspace: true,
+  trackedLinks: {
+    select: { slug: true, label: true, destinationUrl: true },
+    orderBy: { createdAt: "asc" as const },
+  },
+};
+
+/** They typed something while we wait for their email or phone. */
+async function handleLeadAnswer(
+  instagramAccountId: string,
+  senderId: string,
+  text: string,
+  awaiting: AwaitingLead
+): Promise<void> {
+  const automation = await prisma.automation.findFirst({
+    where: { id: awaiting.automationId, isActive: true },
+    include: FLOW_INCLUDE,
+  });
+  if (!automation?.instagramAccount.accessToken) return;
+  const accessToken = decryptToken(automation.instagramAccount.accessToken);
+  const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+  const priorLog = await prisma.dmLog.findFirst({
+    where: { automationId: automation.id, commenterId: senderId },
+    select: { commenterName: true },
+  });
+  const commenterName = priorLog?.commenterName ?? null;
+  const value = extractLead(kind, text);
+
+  if (!value && awaiting.attempts < 1) {
+    await sendDirectMessage(accessToken, instagramAccountId, senderId, LEAD_RETRY[kind]);
+    await setAwaitingLead(automation.instagramAccountId, senderId, automation.id, awaiting.attempts + 1);
+    return;
+  }
+
+  // Valid, or the second miss: never trap someone, send the link either way.
+  await setAwaitingLead(automation.instagramAccountId, senderId, null);
+  let leadId: string | null = null;
+  if (value) {
+    const lead = await prisma.lead.upsert({
+      where: {
+        instagramAccountId_igsid_kind_value: {
+          instagramAccountId: automation.instagramAccountId,
+          igsid: senderId,
+          kind,
+          value,
+        },
+      },
+      create: {
+        workspaceId: automation.workspaceId,
+        instagramAccountId: automation.instagramAccountId,
+        automationId: automation.id,
+        igsid: senderId,
+        username: commenterName,
+        kind,
+        value,
+      },
+      update: {},
+    });
+    leadId = lead.id;
+  }
+
+  await sendRevealDirectMessage(accessToken, automation, senderId, commenterName, "lead capture");
+  await afterReveal(accessToken, automation, senderId, commenterName);
+
+  // The same link by email, in the account's look (Director, 17 Nov 2026).
+  if (value && kind === "email" && leadId && automation.trackedLinks.length > 0) {
+    const account = automation.instagramAccount;
+    try {
+      await sendLeadEmail({
+        to: value,
+        fromName: account.leadEmailFromName || `@${account.username}`,
+        logoUrl: account.leadEmailLogoUrl,
+        color: account.leadEmailColor,
+        heading: "Here's what you asked for",
+        body:
+          renderMessageWithoutLink({ message: automation.dmMessage, commenterName }) ||
+          "Thanks for reaching out on Instagram. Here is your link.",
+        links: buildLinkButtons(automation.trackedLinks, automation.linkButtonLabel).map(
+          (b) => ({ label: b.title, url: b.url })
+        ),
+        accountUsername: account.username,
+      });
+      await prisma.lead.update({ where: { id: leadId }, data: { emailSentAt: new Date() } });
+    } catch (error) {
+      await prisma.operationalEvent
+        .create({
+          data: {
+            workspaceId: automation.workspaceId,
+            source: "WORKER",
+            level: "WARNING",
+            message: `Lead email not sent: ${formatError(error)}`,
+          },
+        })
+        .catch(() => {});
+    }
+  }
+}
+
+/** A quick-reply button was tapped: send the reply written for it. */
+async function handleQuickReply(
+  instagramAccountId: string,
+  senderId: string,
+  payload: string
+): Promise<boolean> {
+  const [, automationId, index] = payload.split(":");
+  const automation = await prisma.automation.findFirst({
+    where: { id: automationId, isActive: true },
+    include: { instagramAccount: true },
+  });
+  const option = ((automation?.quickReplies as QuickReplyOption[] | null) ?? [])[Number(index)];
+  if (
+    !automation?.instagramAccount.accessToken ||
+    automation.instagramAccount.instagramId !== instagramAccountId ||
+    !option?.reply
+  ) {
+    return false;
+  }
+  await sendDirectMessage(
+    decryptToken(automation.instagramAccount.accessToken),
+    instagramAccountId,
+    senderId,
+    option.reply
+  );
+  return true;
 }
 
 type SmartAutomation = {
@@ -724,6 +966,23 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           automation.followPromptButtonLabel || "i'm following",
           `followcheck:${automation.id}`
         );
+      } else if (automation.leadCaptureEnabled) {
+        // Ask for the email or phone in the one private reply; their answer
+        // opens the conversation and the link follows (handleLeadAnswer).
+        const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+        await sendPrivateReply(
+          accessToken,
+          automation.instagramAccount.instagramId,
+          commentId,
+          withOpener(
+            smart?.dmOpener,
+            renderMessageWithoutLink({
+              message: automation.leadCapturePrompt || LEAD_PROMPT_DEFAULT[kind],
+              commenterName,
+            })
+          )
+        );
+        await setAwaitingLead(automation.instagramAccountId, commenterId, automation.id);
       } else if (automation.trackedLinks.length > 0) {
         // Try button template first; if Meta rejects it, fall back to inline links.
         const bodyText = withOpener(
@@ -1004,34 +1263,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   }
 
   try {
-    await sendRevealDirectMessage(
-      accessToken,
-      automation,
-      userId,
-      commenterName,
-      "postback"
-    );
-    // Optional appreciation follow-up: once the link has been delivered, send a
-    // short thank-you. It is scheduled as its own delayed job so it can go out
-    // some minutes later (followUpDelayMinutes) rather than immediately. The
-    // deterministic job id dedupes repeat button taps to one follow-up per user.
-    if (automation.followUpEnabled && automation.followUpMessage?.trim()) {
-      const delayMs =
-        Math.max(0, automation.followUpDelayMinutes ?? 0) * 60_000;
-      await getDMQueue().add(
-        FOLLOWUP_JOB_NAME,
-        {
-          instagramAccountId: automation.instagramAccount.instagramId,
-          userId,
-          automationId: automation.id,
-          commenterName,
-        },
-        {
-          delay: delayMs,
-          jobId: `followup_${automation.id}_${userId}`,
-        }
-      );
-    }
+    await deliverOrAskForLead(accessToken, automation, userId, commenterName, "postback");
     await prisma.dmLog.upsert({
       where: {
         automationId_commentId: { automationId: automation.id, commentId: dedupeId },
@@ -1089,12 +1321,13 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 }
 
 /**
- * Send the scheduled appreciation follow-up. Runs after its delay elapses.
- * Best-effort: if the message can't be delivered (e.g. the 24-hour messaging
- * window closed because the delay was long), it is logged, not retried forever.
+ * Send one scheduled follow-up, then schedule the next step. Stops when the
+ * person has written since the previous message (if the campaign says so) and
+ * never sends outside Instagram's 24-hour window.
  */
 async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
   const { instagramAccountId, userId, automationId, commenterName } = job.data;
+  const step = job.data.step ?? 0;
 
   if (await isAutomationPaused(instagramAccountId, userId)) return;
 
@@ -1113,6 +1346,26 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
     return;
   }
 
+  const steps = (automation.followUpSteps as FollowUpStep[] | null) ?? [];
+  const message = step === 0 ? automation.followUpMessage : steps[step - 1]?.message;
+  if (!message?.trim()) return;
+
+  const lastInbound = await getLastInbound(instagramAccountId, userId);
+  if (
+    automation.followUpStopOnReply &&
+    job.data.sentAfter &&
+    lastInbound &&
+    lastInbound > new Date(job.data.sentAfter)
+  ) {
+    return; // They wrote back: the sequence is over.
+  }
+  // Jobs from before contacts were recorded have no lastInbound; the old
+  // single follow-up still goes, and Meta enforces the window itself.
+  if (lastInbound && !windowFromLastInbound(lastInbound).open) {
+    console.log("[DM Worker] Follow-up skipped: the 24-hour window has closed");
+    return;
+  }
+
   let accessToken: string;
   try {
     accessToken = decryptToken(automation.instagramAccount.accessToken);
@@ -1126,7 +1379,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
       automation.instagramAccount.instagramId,
       userId,
       renderMessageWithoutLink({
-        message: automation.followUpMessage,
+        message,
         commenterName: commenterName ?? null,
       })
     );
@@ -1134,6 +1387,19 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
     console.log(
       "[DM Worker] Failed to send follow-up message:",
       formatError(error)
+    );
+    return;
+  }
+
+  const next = steps[step];
+  if (next) {
+    await getDMQueue().add(
+      FOLLOWUP_JOB_NAME,
+      { ...job.data, step: step + 1, sentAfter: new Date().toISOString() },
+      {
+        delay: Math.max(0, next.delayMinutes) * 60_000,
+        jobId: `followup_${automation.id}_${userId}_${step + 1}`,
+      }
     );
   }
 }
@@ -1152,6 +1418,22 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
 
   const { firstContact } = await recordInbound(instagramAccountId, senderId);
   if (await isAutomationPaused(instagramAccountId, senderId)) return;
+
+  // A tap on one of our quick-reply buttons: answer it, don't keyword-match
+  // the button's title.
+  if (job.data.quickReplyPayload?.startsWith("qr:")) {
+    await handleQuickReply(instagramAccountId, senderId, job.data.quickReplyPayload);
+    return;
+  }
+
+  // We asked them for an email or phone in the last 24 hours: this is it.
+  if (kind === "dm") {
+    const awaiting = await getAwaitingLead(instagramAccountId, senderId);
+    if (awaiting && windowFromLastInbound(awaiting.since).open) {
+      await handleLeadAnswer(instagramAccountId, senderId, messageText, awaiting);
+      return;
+    }
+  }
 
   // Each kind of message has its own switch on the campaign.
   const trigger =
@@ -1333,32 +1615,15 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
           `followcheck:${automation.id}`
         );
       } else {
-        await sendRevealDirectMessage(
+        // Link (or the lead question), then quick replies and follow-ups.
+        // Not behind the follow prompt: no link went out in that branch.
+        await deliverOrAskForLead(
           accessToken,
           automation,
           senderId,
           commenterName,
           "message trigger"
         );
-
-        // The link has been delivered, so the appreciation follow-up applies
-        // here exactly as it does after a button tap. Not scheduled behind the
-        // follow prompt — no link went out yet in that branch.
-        if (automation.followUpEnabled && automation.followUpMessage?.trim()) {
-          await getDMQueue().add(
-            FOLLOWUP_JOB_NAME,
-            {
-              instagramAccountId: automation.instagramAccount.instagramId,
-              userId: senderId,
-              automationId: automation.id,
-              commenterName,
-            },
-            {
-              delay: Math.max(0, automation.followUpDelayMinutes ?? 0) * 60_000,
-              jobId: `followup_${automation.id}_${senderId}`,
-            }
-          );
-        }
       }
 
       await prisma.dmLog.upsert({

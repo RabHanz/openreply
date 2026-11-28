@@ -836,6 +836,35 @@ export async function subscribeInstagramAccountToWebhooks(
   return { success: true, fields: accepted, refused };
 }
 
+/**
+ * A text message with up to 13 quick-reply buttons (titles cut at 20
+ * characters by Instagram). A tap comes back as a message carrying the payload.
+ */
+export async function sendQuickReplies(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string,
+  text: string,
+  options: { title: string; payload: string }[]
+): Promise<{ recipient_id: string; message_id: string }> {
+  const response = await fetch(`${instagramGraphBase()}/${instagramAccountId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      recipient: { id: userId },
+      message: {
+        text: text.slice(0, 1000),
+        quick_replies: options.slice(0, 13).map((o) => ({
+          content_type: "text",
+          title: o.title.slice(0, 20),
+          payload: o.payload,
+        })),
+      },
+    }),
+  });
+  return handleResponse(response);
+}
+
 export interface IceBreakerQuestion {
   question: string;
   payload: string;

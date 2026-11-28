@@ -19,11 +19,19 @@ const {
   mockDecideSmartReply,
   mockRecordInbound,
   mockGetLastInbound,
+  mockGetAwaitingLead,
+  mockSetAwaitingLead,
+  mockSendLeadEmail,
+  mockSendQuickReplies,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
+    },
+    lead: {
+      upsert: vi.fn(async () => ({ id: "lead_1" })),
+      update: vi.fn(async () => ({})),
     },
     dmLog: {
       findUnique: vi.fn(),
@@ -62,6 +70,12 @@ const {
   mockDecideSmartReply: vi.fn(),
   mockRecordInbound: vi.fn(async () => ({ firstContact: false })),
   mockGetLastInbound: vi.fn(async () => new Date()),
+  mockGetAwaitingLead: vi.fn(
+    async (): Promise<{ automationId: string; attempts: number; since: Date } | null> => null
+  ),
+  mockSetAwaitingLead: vi.fn(async () => {}),
+  mockSendLeadEmail: vi.fn(async () => {}),
+  mockSendQuickReplies: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -77,6 +91,7 @@ vi.mock("@/lib/meta/client", () => ({
   sendDirectMessage: mockSendDirectMessage,
   sendDirectMessageWithLinkButton: mockSendDirectMessageWithLinkButton,
   sendCommentReply: vi.fn(),
+  sendQuickReplies: mockSendQuickReplies,
   MetaApiError: class MetaApiError extends Error {
     code: number;
     constructor(
@@ -124,7 +139,10 @@ vi.mock("@/lib/contacts", () => ({
   isAutomationPaused: mockIsAutomationPaused,
   recordInbound: mockRecordInbound,
   getLastInbound: mockGetLastInbound,
+  getAwaitingLead: mockGetAwaitingLead,
+  setAwaitingLead: mockSetAwaitingLead,
 }));
+vi.mock("@/lib/email/lead-resource", () => ({ sendLeadEmail: mockSendLeadEmail }));
 
 vi.mock("@/lib/ops/worker-health", () => ({
   recordWorkerAlert: vi.fn(),
@@ -1318,5 +1336,125 @@ describe("DM Worker — welcome message and ice breakers", () => {
     await getProcessor()(createMockPostbackJob({ instagramAccountId: "ig_456", userId: "u1", payload: "icebreaker:0" }));
     expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "A calmer week, in one app.");
     expect(mockRecordInbound).toHaveBeenCalledWith("ig_456", "u1");
+  });
+});
+
+describe("DM Worker — quick replies, follow-up sequences, lead capture", () => {
+  const flow = {
+    ...mockAutomation,
+    dmTriggerEnabled: true,
+    trackedLinks: [{ slug: "abc", label: null, destinationUrl: "https://x.test" }],
+    linkButtonLabel: "Get it",
+    followUpEnabled: true,
+    followUpMessage: "Did it help?",
+    followUpDelayMinutes: 30,
+    followUpSteps: [{ delayMinutes: 60, message: "One more tip" }],
+    followUpStopOnReply: true,
+    quickReplyQuestion: "Want the advanced version?",
+    quickReplies: [{ title: "Yes please", reply: "Here's the advanced one." }],
+    leadCaptureEnabled: false,
+    leadCaptureType: "email",
+    leadCapturePrompt: null,
+    instagramAccount: {
+      ...mockAutomation.instagramAccount,
+      username: "brand",
+      leadEmailFromName: "Brand",
+      leadEmailLogoUrl: null,
+      leadEmailColor: "#ff0000",
+    },
+  };
+  const dm = (data: Record<string, unknown> = {}) => ({
+    name: "process-message",
+    data: { instagramAccountId: "ig_456", messageId: "mid_q", messageText: "LINK", senderId: "u1", ...data },
+    id: "j",
+    attemptsMade: 0,
+  });
+  const followUp = (data: Record<string, unknown> = {}) => ({
+    name: "process-followup",
+    data: { instagramAccountId: "ig_456", userId: "u1", automationId: "auto_789", step: 0, sentAfter: new Date(Date.now() - 3600_000).toISOString(), ...data },
+    id: "f",
+    attemptsMade: 0,
+  });
+
+  beforeEach(() => {
+    mockPrisma.automation.findMany.mockResolvedValue([flow]);
+    mockPrisma.automation.findFirst.mockResolvedValue(flow);
+    mockGetLastInbound.mockResolvedValue(new Date(Date.now() - 2 * 3600_000));
+  });
+
+  it("sends the quick-reply question after the link and schedules the first follow-up", async () => {
+    await getProcessor()(dm());
+    expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalled();
+    expect(mockSendQuickReplies).toHaveBeenCalledWith(
+      "decrypted_token", "ig_456", "u1", "Want the advanced version?", [{ title: "Yes please", payload: "qr:auto_789:0" }]
+    );
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "process-followup",
+      expect.objectContaining({ step: 0 }),
+      expect.objectContaining({ delay: 30 * 60_000 })
+    );
+  });
+
+  it("answers a quick-reply tap with its reply and does not keyword-match it", async () => {
+    await getProcessor()(dm({ messageText: "Yes please", quickReplyPayload: "qr:auto_789:0" }));
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "Here's the advanced one.");
+    expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+  });
+
+  it("sends a follow-up and schedules the next step", async () => {
+    await getProcessor()(followUp());
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "Did it help?");
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "process-followup",
+      expect.objectContaining({ step: 1 }),
+      expect.objectContaining({ delay: 60 * 60_000 })
+    );
+  });
+
+  it("stops the sequence when they wrote back", async () => {
+    mockGetLastInbound.mockResolvedValue(new Date());
+    await getProcessor()(followUp());
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("never sends a follow-up once the 24-hour window has closed", async () => {
+    mockGetLastInbound.mockResolvedValue(new Date(Date.now() - 25 * 3600_000));
+    await getProcessor()(followUp({ sentAfter: new Date(Date.now() - 26 * 3600_000).toISOString() }));
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("asks for an email instead of sending the link when the campaign captures leads", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...flow, leadCaptureEnabled: true }]);
+    await getProcessor()(dm());
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", expect.stringContaining("email"));
+    expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+    expect(mockSetAwaitingLead).toHaveBeenCalledWith("ig_account_row_1", "u1", "auto_789");
+  });
+
+  it("stores a valid email, sends the link in the DM and by email", async () => {
+    mockGetAwaitingLead.mockResolvedValueOnce({ automationId: "auto_789", attempts: 0, since: new Date() });
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...flow, leadCaptureEnabled: true });
+    await getProcessor()(dm({ messageText: "sure, it's Sam@Example.com" }));
+    expect(mockPrisma.lead.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ value: "sam@example.com", kind: "email" }) })
+    );
+    expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalled();
+    expect(mockSendLeadEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "sam@example.com", fromName: "Brand", color: "#ff0000" })
+    );
+    expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+  });
+
+  it("asks again once for an invalid answer, then sends the link anyway", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...flow, leadCaptureEnabled: true });
+    mockGetAwaitingLead.mockResolvedValueOnce({ automationId: "auto_789", attempts: 0, since: new Date() });
+    await getProcessor()(dm({ messageText: "no thanks" }));
+    expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+    expect(mockSetAwaitingLead).toHaveBeenCalledWith("ig_account_row_1", "u1", "auto_789", 1);
+
+    mockGetAwaitingLead.mockResolvedValueOnce({ automationId: "auto_789", attempts: 1, since: new Date() });
+    await getProcessor()(dm({ messageText: "still no" }));
+    expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalled();
+    expect(mockPrisma.lead.upsert).not.toHaveBeenCalled();
   });
 });

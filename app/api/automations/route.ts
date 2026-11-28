@@ -15,6 +15,22 @@ import {
 // immediately), so never cache it at the route or CDN layer.
 export const dynamic = "force-dynamic";
 
+const followUpStep = z.object({
+  delayMinutes: z.number().int().min(0).max(1440),
+  message: z.string().trim().min(1).max(1000),
+});
+const quickReply = z.object({
+  title: z.string().trim().min(1).max(20),
+  reply: z.string().trim().min(1).max(1000),
+});
+
+// Every follow-up has to land inside Instagram's 24-hour window, which opens
+// when they last wrote; keep a margin for queue delay.
+const MAX_SEQUENCE_MINUTES = 23 * 60 + 30;
+function sequenceFits(first: number | undefined, steps: { delayMinutes: number }[] | undefined) {
+  return (first ?? 0) + (steps ?? []).reduce((t, s) => t + s.delayMinutes, 0) <= MAX_SEQUENCE_MINUTES;
+}
+
 const createAutomationSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -62,9 +78,20 @@ const createAutomationSchema = z
     secondaryButtonLabel: z.string().max(20).optional().nullable(),
     isActive: z.boolean().optional().default(true),
     wholeWordMatch: z.boolean().optional().default(true),
+    followUpSteps: z.array(followUpStep).max(5).optional().default([]),
+    followUpStopOnReply: z.boolean().optional().default(true),
+    quickReplyQuestion: z.string().max(640).optional().nullable(),
+    quickReplies: z.array(quickReply).max(13).optional().default([]),
+    leadCaptureEnabled: z.boolean().optional().default(false),
+    leadCaptureType: z.enum(["email", "phone"]).optional().default("email"),
+    leadCapturePrompt: z.string().max(640).optional().nullable(),
     smartRepliesEnabled: z.boolean().optional().default(false),
     smartResourceDescription: z.string().max(500).optional().nullable(),
     smartApprovalFirstN: z.number().int().min(0).max(1000).optional().default(10),
+  })
+  .refine((d) => sequenceFits(d.followUpDelayMinutes, d.followUpSteps), {
+    message: "All follow-ups together must go out within 23½ hours, to stay inside Instagram's 24-hour window",
+    path: ["followUpSteps"],
   })
   // A campaign must target a specific post, any post, or the next reel.
   .refine(
@@ -113,6 +140,13 @@ const updateAutomationSchema = z.object({
   publicReplyMessages: z.array(z.string().max(1000)).max(10).optional(),
   isActive: z.boolean().optional(),
   wholeWordMatch: z.boolean().optional(),
+  followUpSteps: z.array(followUpStep).max(5).optional(),
+  followUpStopOnReply: z.boolean().optional(),
+  quickReplyQuestion: z.string().max(640).optional().nullable(),
+  quickReplies: z.array(quickReply).max(13).optional(),
+  leadCaptureEnabled: z.boolean().optional(),
+  leadCaptureType: z.enum(["email", "phone"]).optional(),
+  leadCapturePrompt: z.string().max(640).optional().nullable(),
   smartRepliesEnabled: z.boolean().optional(),
   smartResourceDescription: z.string().max(500).optional().nullable(),
   smartApprovalFirstN: z.number().int().min(0).max(1000).optional(),
@@ -439,6 +473,13 @@ export async function POST(request: NextRequest) {
         : null,
       isActive: parsed.data.isActive,
       wholeWordMatch: parsed.data.wholeWordMatch,
+      followUpSteps: parsed.data.followUpEnabled ? parsed.data.followUpSteps : [],
+      followUpStopOnReply: parsed.data.followUpStopOnReply,
+      quickReplyQuestion: parsed.data.quickReplyQuestion?.trim() || null,
+      quickReplies: parsed.data.quickReplies,
+      leadCaptureEnabled: parsed.data.leadCaptureEnabled,
+      leadCaptureType: parsed.data.leadCaptureType,
+      leadCapturePrompt: parsed.data.leadCapturePrompt?.trim() || null,
       smartRepliesEnabled: parsed.data.smartRepliesEnabled,
       smartResourceDescription: parsed.data.smartResourceDescription?.trim() || null,
       smartApprovalFirstN: parsed.data.smartApprovalFirstN,
@@ -532,6 +573,23 @@ export async function PATCH(request: NextRequest) {
   if (automationData.followUpEnabled === false) {
     automationData.followUpMessage = null;
     automationData.followUpDelayMinutes = 0;
+    automationData.followUpSteps = [];
+  }
+  if (
+    !sequenceFits(
+      automationData.followUpDelayMinutes ?? existing.followUpDelayMinutes,
+      automationData.followUpSteps ??
+        (existing.followUpSteps as { delayMinutes: number }[])
+    )
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          "All follow-ups together must go out within 23½ hours, to stay inside Instagram's 24-hour window",
+      },
+      { status: 400 }
+    );
   }
   // Any-post / next-reel campaigns carry no specific post.
   if (automationData.matchAnyPost === true || automationData.pendingNextReel === true) {
