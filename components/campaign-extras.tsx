@@ -9,12 +9,16 @@
 import { Section, Toggle } from "@/components/form-bits";
 
 export interface CampaignExtras {
+  storyReplyTriggerEnabled: boolean;
+  storyMentionTriggerEnabled: boolean;
   smartRepliesEnabled: boolean;
   smartResourceDescription: string;
   smartApprovalFirstN: number;
 }
 
 export const DEFAULT_EXTRAS: CampaignExtras = {
+  storyReplyTriggerEnabled: false,
+  storyMentionTriggerEnabled: false,
   smartRepliesEnabled: false,
   smartResourceDescription: "",
   smartApprovalFirstN: 10,
@@ -22,6 +26,8 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
   return {
+    storyReplyTriggerEnabled: Boolean(c.storyReplyTriggerEnabled),
+    storyMentionTriggerEnabled: Boolean(c.storyMentionTriggerEnabled),
     smartRepliesEnabled: Boolean(c.smartRepliesEnabled),
     smartResourceDescription: (c.smartResourceDescription as string | null) ?? "",
     smartApprovalFirstN:
@@ -60,6 +66,28 @@ export default function CampaignExtrasPanel({
 
   return (
     <>
+      <Section title="Stories">
+        <Row
+          label="also reply when someone answers your story with these words"
+          on={value.storyReplyTriggerEnabled}
+          onToggle={() =>
+            set({ storyReplyTriggerEnabled: !value.storyReplyTriggerEnabled })
+          }
+        />
+        <Row
+          label="also reply when someone mentions you in their story"
+          on={value.storyMentionTriggerEnabled}
+          onToggle={() =>
+            set({ storyMentionTriggerEnabled: !value.storyMentionTriggerEnabled })
+          }
+        />
+        {value.storyMentionTriggerEnabled && (
+          <p className="text-xs text-muted">
+            Every story mention gets your DM, whatever their story says.
+          </p>
+        )}
+      </Section>
+
       <Section title="Smart replies">
         <Row
           label="read each comment and answer like a person"

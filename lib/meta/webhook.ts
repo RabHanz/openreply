@@ -82,16 +82,25 @@ interface WebhookEntry {
       is_echo?: boolean;
       is_deleted?: boolean;
       is_unsupported?: boolean;
-      attachments?: Array<{ type?: string }>;
+      attachments?: Array<{ type?: string; payload?: { url?: string } }>;
+      // A reply to one of the account's stories carries the story here.
+      reply_to?: { mid?: string; story?: { id?: string; url?: string } };
+      // Set when the person tapped one of our quick-reply buttons.
+      quick_reply?: { payload?: string };
     };
   }>;
 }
+
+/** What kind of inbound message this is; each kind has its own trigger. */
+export type MessageKind = "dm" | "story_reply" | "story_mention";
 
 export interface WebhookMessageEvent {
   instagramAccountId: string;
   messageId: string;
   messageText: string;
   senderId: string;
+  kind: MessageKind;
+  quickReplyPayload?: string;
 }
 
 export interface WebhookPostbackEvent {
@@ -219,12 +228,22 @@ export function parseMessageEvents(
         continue;
       }
 
-      const text = message.text?.trim();
+      const text = message.text?.trim() ?? "";
       const messageId = message.mid;
       const senderId = messaging.sender?.id;
       const accountId = entry.id ?? messaging.recipient?.id;
+      // Someone mentioned the account in their story: Meta delivers it as a DM
+      // with a story_mention attachment and, usually, no text.
+      const isMention = (message.attachments ?? []).some(
+        (a) => a.type === "story_mention"
+      );
+      const kind: MessageKind = isMention
+        ? "story_mention"
+        : message.reply_to?.story
+          ? "story_reply"
+          : "dm";
 
-      if (!text || !messageId || !senderId || !accountId) continue;
+      if ((!text && !isMention) || !messageId || !senderId || !accountId) continue;
       // Ignore anything the connected account sent to itself.
       if (senderId === accountId) continue;
 
@@ -233,6 +252,10 @@ export function parseMessageEvents(
         messageId,
         messageText: text,
         senderId,
+        kind,
+        ...(message.quick_reply?.payload
+          ? { quickReplyPayload: message.quick_reply.payload }
+          : {}),
       });
     }
   }

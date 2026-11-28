@@ -64,6 +64,9 @@ export interface ProcessMessageJob {
   messageId: string;
   messageText: string;
   senderId: string;
+  // Missing on jobs queued before story triggers existed: a plain DM.
+  kind?: "dm" | "story_reply" | "story_mention";
+  quickReplyPayload?: string;
 }
 
 export type DmQueueJob =

@@ -1098,12 +1098,21 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
  */
 async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
+  const kind = job.data.kind ?? "dm";
 
   if (await isAutomationPaused(instagramAccountId, senderId)) return;
 
+  // Each kind of message has its own switch on the campaign.
+  const trigger =
+    kind === "story_mention"
+      ? { storyMentionTriggerEnabled: true }
+      : kind === "story_reply"
+        ? { storyReplyTriggerEnabled: true }
+        : { dmTriggerEnabled: true };
+
   const automations = await prisma.automation.findMany({
     where: {
-      dmTriggerEnabled: true,
+      ...trigger,
       isActive: true,
       instagramAccount: { instagramId: instagramAccountId },
     },
@@ -1121,13 +1130,15 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const dedupeId = `dm:${messageId}`;
 
   for (const automation of automations) {
-    const matchResult = automation.matchAnyWord
-      ? { matched: true, matchedKeyword: null }
-      : matchKeywords(
-          messageText,
-          automation.keywords,
-          automation.wholeWordMatch
-        );
+    // A story mention has no words to match: the mention itself is the trigger.
+    const matchResult =
+      automation.matchAnyWord || kind === "story_mention"
+        ? { matched: true, matchedKeyword: null }
+        : matchKeywords(
+            messageText,
+            automation.keywords,
+            automation.wholeWordMatch
+          );
 
     if (!matchResult.matched) continue;
 
@@ -1154,7 +1165,12 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       automationId: automation.id,
       instagramAccountId: automation.instagramAccountId,
       commenterId: senderId,
-      commentText: messageText,
+      commentText:
+        kind === "story_mention"
+          ? "(mentioned you in their story)"
+          : kind === "story_reply"
+            ? `(story reply) ${messageText}`
+            : messageText,
       commentId: dedupeId,
       matchedKeyword: matchResult.matchedKeyword,
     };

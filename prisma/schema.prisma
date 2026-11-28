@@ -211,6 +211,10 @@ model Automation {
   // keywords above. Independent of the post trigger — a DM has no media, so
   // postId / matchAnyPost do not apply to it.
   dmTriggerEnabled Boolean @default(false)
+  // Fire on a reply to one of the account's stories (keywords apply), and on
+  // someone mentioning the account in their own story (no words to match).
+  storyReplyTriggerEnabled   Boolean @default(false)
+  storyMentionTriggerEnabled Boolean @default(false)
   dmMessage      String
   openingDmEnabled     Boolean @default(false)
   openingDmMessage     String?

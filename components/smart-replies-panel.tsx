@@ -45,6 +45,8 @@ export default function SmartRepliesPanel({ accountId }: { accountId: string }) 
   }, [accountId]);
 
   useEffect(() => {
+    // Polling loader; setState happens after the fetch resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     const t = window.setInterval(() => void load(), 15_000);
     return () => window.clearInterval(t);

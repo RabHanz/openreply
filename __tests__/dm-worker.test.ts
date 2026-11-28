@@ -1242,3 +1242,31 @@ describe("DM Worker — Smart replies", () => {
     );
   });
 });
+
+describe("DM Worker — story triggers", () => {
+  const job = (data: Record<string, unknown>) => ({
+    name: "process-message",
+    data: { instagramAccountId: "ig_456", messageId: "mid_1", messageText: "", senderId: "commenter_999", ...data },
+    id: "j",
+    attemptsMade: 0,
+  });
+
+  it("looks only at story-mention campaigns for a mention, and fires without keywords", async () => {
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, storyMentionTriggerEnabled: true }]);
+    await getProcessor()(job({ kind: "story_mention" }));
+    expect(mockPrisma.automation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ storyMentionTriggerEnabled: true }) })
+    );
+    expect(mockSendDirectMessage).toHaveBeenCalled();
+  });
+
+  it("matches keywords on a story reply, against story-reply campaigns only", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, storyReplyTriggerEnabled: true }]);
+    await getProcessor()(job({ kind: "story_reply", messageText: "LINK" }));
+    const where = mockPrisma.automation.findMany.mock.calls[0][0].where;
+    expect(where.storyReplyTriggerEnabled).toBe(true);
+    expect(where.dmTriggerEnabled).toBeUndefined();
+    expect(mockMatchKeywords).toHaveBeenCalledWith("LINK", mockAutomation.keywords, true);
+  });
+});
