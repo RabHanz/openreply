@@ -774,20 +774,118 @@ export async function refreshLongLivedToken(
   };
 }
 
-export async function subscribeInstagramAccountToWebhooks(
+/**
+ * Every webhook field this app can use. Meta refuses the whole call when one
+ * field is not allowed for the account or the app, so subscribe() falls back to
+ * adding them one at a time and keeps the ones Meta accepts.
+ */
+export const WEBHOOK_FIELDS = [
+  "comments",
+  "messages",
+  "messaging_postbacks",
+  "messaging_seen",
+  "messaging_referral",
+  "message_reactions",
+  "message_edit",
+  "mentions",
+  "live_comments",
+  "standby",
+  "story_insights",
+] as const;
+
+async function postSubscribedFields(
   instagramAccountId: string,
-  accessToken: string
+  accessToken: string,
+  fields: readonly string[]
 ): Promise<{ success: boolean }> {
   // subscribed_fields as a query parameter: both hosts accept it, and it is
   // the only form the Unified Login docs show.
   const url = new URL(`${instagramGraphBase()}/${instagramAccountId}/subscribed_apps`);
-  url.searchParams.set("subscribed_fields", "comments,messages");
+  url.searchParams.set("subscribed_fields", fields.join(","));
   const response = await fetch(url.toString(), {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-
   return handleResponse(response);
+}
+
+export async function subscribeInstagramAccountToWebhooks(
+  instagramAccountId: string,
+  accessToken: string
+): Promise<{ success: boolean; fields: string[]; refused: string[] }> {
+  try {
+    const all = await postSubscribedFields(instagramAccountId, accessToken, WEBHOOK_FIELDS);
+    return { ...all, fields: [...WEBHOOK_FIELDS], refused: [] };
+  } catch (error) {
+    if (error instanceof TokenExpiredError) throw error;
+  }
+  const accepted: string[] = [];
+  const refused: string[] = [];
+  for (const field of WEBHOOK_FIELDS) {
+    try {
+      await postSubscribedFields(instagramAccountId, accessToken, [...accepted, field]);
+      accepted.push(field);
+    } catch {
+      refused.push(field);
+    }
+  }
+  if (!accepted.includes("comments") || !accepted.includes("messages")) {
+    // Without these two nothing works; surface Meta's own error.
+    await postSubscribedFields(instagramAccountId, accessToken, ["comments", "messages"]);
+  }
+  return { success: true, fields: accepted, refused };
+}
+
+export interface IceBreakerQuestion {
+  question: string;
+  payload: string;
+}
+
+/** Ice breakers: up to 4 questions shown when someone opens a new chat. */
+export async function setIceBreakers(
+  accessToken: string,
+  igUserId: string,
+  items: IceBreakerQuestion[]
+): Promise<{ success: boolean }> {
+  const response = await fetch(`${instagramGraphBase()}/${igUserId}/messenger_profile`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      platform: "instagram",
+      ice_breakers: [{ call_to_actions: items.slice(0, 4) }],
+    }),
+  });
+  return handleResponse(response);
+}
+
+export async function deleteIceBreakers(
+  accessToken: string,
+  igUserId: string
+): Promise<{ success: boolean }> {
+  const response = await fetch(`${instagramGraphBase()}/${igUserId}/messenger_profile`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ platform: "instagram", fields: ["ice_breakers"] }),
+  });
+  return handleResponse(response);
+}
+
+/** What Instagram currently shows, read back from the API. */
+export async function getIceBreakers(
+  accessToken: string,
+  igUserId: string
+): Promise<IceBreakerQuestion[]> {
+  const url = new URL(`${instagramGraphBase()}/${igUserId}/messenger_profile`);
+  url.searchParams.set("fields", "ice_breakers");
+  url.searchParams.set("platform", "instagram");
+  const response = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await handleResponse<{
+    data?: { call_to_actions?: IceBreakerQuestion[]; ice_breakers?: { call_to_actions?: IceBreakerQuestion[] }[] }[];
+  }>(response);
+  const first = data.data?.[0];
+  return first?.call_to_actions ?? first?.ice_breakers?.[0]?.call_to_actions ?? [];
 }
 
 export async function debugToken(inputToken: string, accessToken: string) {

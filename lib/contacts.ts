@@ -15,6 +15,47 @@ export async function isAutomationPaused(
   return contact?.automationPaused ?? false;
 }
 
+/**
+ * Record that this person just wrote, tapped or mentioned the account.
+ * Returns firstContact when we had never heard from them before.
+ */
+export async function recordInbound(
+  igUserId: string,
+  igsid: string,
+  at: Date = new Date()
+): Promise<{ firstContact: boolean }> {
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: igUserId },
+    select: { id: true },
+  });
+  if (!account) return { firstContact: false };
+  const where = {
+    instagramAccountId_igsid: { instagramAccountId: account.id, igsid },
+  };
+  const existing = await prisma.contact.findUnique({
+    where,
+    select: { lastInboundAt: true },
+  });
+  await prisma.contact.upsert({
+    where,
+    create: { instagramAccountId: account.id, igsid, lastInboundAt: at },
+    update: { lastInboundAt: at },
+  });
+  return { firstContact: !existing?.lastInboundAt };
+}
+
+/** When this person last wrote to the account, or null if never. */
+export async function getLastInbound(
+  igUserId: string,
+  igsid: string
+): Promise<Date | null> {
+  const contact = await prisma.contact.findFirst({
+    where: { igsid, instagramAccount: { instagramId: igUserId } },
+    select: { lastInboundAt: true },
+  });
+  return contact?.lastInboundAt ?? null;
+}
+
 /** Pause or resume automations for one person on one account (by row id). */
 export async function setAutomationPaused(
   instagramAccountRowId: string,

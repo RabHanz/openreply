@@ -88,6 +88,22 @@ export default function SettingsPage() {
     window.location.reload();
   }
 
+  async function resubscribe(instagramAccountId: string) {
+    setBusy(`resub:${instagramAccountId}`);
+    const res = await fetch(`/api/instagram/accounts/${instagramAccountId}/resubscribe`, {
+      method: "POST",
+    });
+    const payload = await res.json().catch(() => null);
+    setBusy(null);
+    alert(
+      payload?.success
+        ? payload.data.refused?.length
+          ? `Done. Instagram turned down: ${payload.data.refused.join(", ")}.`
+          : "Done. This account gets every update it can."
+        : payload?.error ?? "Instagram did not answer. Try again in a minute."
+    );
+  }
+
   async function inviteMember(event: React.FormEvent) {
     event.preventDefault();
     setMemberError(null);
@@ -194,6 +210,21 @@ export default function SettingsPage() {
                     · {account.webhookSubscribed ? "Webhook ready" : "Webhook pending"}
                   </p>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                <a
+                  href={`/settings/account/${account.id}`}
+                  className="inline-flex items-center justify-center rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
+                >
+                  Set up messages
+                </a>
+                <button
+                  onClick={() => resubscribe(account.id)}
+                  disabled={busy === `resub:${account.id}`}
+                  title="Ask Instagram again for comments, DMs, button taps and story mentions"
+                  className="inline-flex items-center justify-center rounded border border-border px-4 py-2 text-sm font-medium text-muted hover:text-foreground disabled:opacity-50"
+                >
+                  {busy === `resub:${account.id}` ? "Refreshing..." : "Refresh connection"}
+                </button>
                 <button
                   onClick={() => disconnectInstagram(account.id)}
                   disabled={busy === `disconnect:${account.id}`}
@@ -203,6 +234,7 @@ export default function SettingsPage() {
                     ? "Disconnecting..."
                     : "Disconnect"}
                 </button>
+                </div>
               </div>
             ))}
           </div>

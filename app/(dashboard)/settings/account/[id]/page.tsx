@@ -1,0 +1,338 @@
+"use client";
+
+/**
+ * One Instagram account's message setup, in plain words: how you sound (for
+ * Smart replies), the welcome message, the ice-breaker questions people see
+ * when they open a new chat, and how the resource email looks.
+ */
+
+import { use, useEffect, useState } from "react";
+import Link from "next/link";
+import { Toggle } from "@/components/form-bits";
+
+interface IceBreaker {
+  question: string;
+  answer: string;
+}
+
+interface AccountSetup {
+  id: string;
+  username: string;
+  brandVoice: string | null;
+  smartProvider: "gemini" | "claude";
+  smartDailyLimit: number;
+  welcomeMessageEnabled: boolean;
+  welcomeMessage: string | null;
+  iceBreakers: IceBreaker[];
+  leadEmailFromName: string | null;
+  leadEmailLogoUrl: string | null;
+  leadEmailColor: string | null;
+  live: { question: string; payload: string }[] | null;
+  liveError: string | null;
+  smartModelReady: boolean;
+  claudeAvailable: boolean;
+}
+
+const input =
+  "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none";
+
+function Card({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="panel rounded p-4 sm:p-6">
+      <h2 className="text-base font-semibold">{title}</h2>
+      <p className="mt-1 mb-4 text-xs text-muted">{hint}</p>
+      <div className="space-y-3">{children}</div>
+    </section>
+  );
+}
+
+function SaveButton({
+  section,
+  busy,
+  saved,
+  onClick,
+}: {
+  section: string;
+  busy: string | null;
+  saved: string | null;
+  onClick: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={busy !== null}
+        className="rounded bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+      >
+        {busy === section ? "Saving…" : "Save"}
+      </button>
+      {saved === section && <span className="text-xs text-success">Saved</span>}
+    </div>
+  );
+}
+
+export default function AccountSetupPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const [data, setData] = useState<AccountSetup | null>(null);
+  const [draft, setDraft] = useState<AccountSetup | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/instagram/accounts/${id}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((p) => {
+        if (!p.success) return setError(p.error ?? "Could not load this account");
+        setData(p.data);
+        setDraft(p.data);
+      })
+      .catch(() => setError("Could not load this account"));
+  }, [id]);
+
+  async function save(section: string, patch: Partial<AccountSetup>) {
+    setBusy(section);
+    setError(null);
+    setSaved(null);
+    const res = await fetch(`/api/instagram/accounts/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const p = await res.json().catch(() => null);
+    if (p?.success) {
+      setData(p.data);
+      setDraft((d) => ({ ...(d ?? p.data), ...p.data }));
+      setSaved(section);
+    } else {
+      setError(p?.error ?? "Could not save. Try again.");
+    }
+    setBusy(null);
+  }
+
+  if (error && !draft) return <p className="text-sm text-error">{error}</p>;
+  if (!draft || !data) return <div className="panel rounded p-8 h-64" />;
+
+  const set = (patch: Partial<AccountSetup>) => setDraft({ ...draft, ...patch });
+  const breakers = draft.iceBreakers;
+  const setBreaker = (i: number, patch: Partial<IceBreaker>) =>
+    set({ iceBreakers: breakers.map((b, idx) => (idx === i ? { ...b, ...patch } : b)) });
+  const saveProps = (section: string) => ({ section, busy, saved });
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-8">
+      <div>
+        <Link href="/settings" className="text-xs text-muted hover:text-foreground">
+          ← Settings
+        </Link>
+        <h1 className="mt-2 text-lg font-semibold text-foreground">
+          Messages for @{data.username}
+        </h1>
+      </div>
+      {error && <p className="text-sm text-error">{error}</p>}
+
+      <Card
+        title="Welcome message"
+        hint="Sent once, the first time someone writes to you and none of your campaigns answers."
+      >
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+          <span className="text-sm text-foreground">send a welcome message</span>
+          <Toggle
+            on={draft.welcomeMessageEnabled}
+            onToggle={() => set({ welcomeMessageEnabled: !draft.welcomeMessageEnabled })}
+          />
+        </div>
+        <textarea
+          value={draft.welcomeMessage ?? ""}
+          onChange={(e) => set({ welcomeMessage: e.target.value })}
+          placeholder="Hey, thanks for the message! Ask me anything and I'll get back to you soon."
+          rows={3}
+          maxLength={1000}
+          className={`${input} resize-none`}
+        />
+        <SaveButton
+          {...saveProps("welcome")}
+          onClick={() =>
+            void save("welcome", {
+              welcomeMessageEnabled: draft.welcomeMessageEnabled,
+              welcomeMessage: draft.welcomeMessage?.trim() || null,
+            })
+          }
+        />
+      </Card>
+
+      <Card
+        title="Ice breakers"
+        hint="Up to 4 questions people can tap when they open a chat with you on the Instagram app. Each one gets the answer you write here."
+      >
+        {breakers.map((b, i) => (
+          <div key={i} className="space-y-2 rounded-lg border border-border p-3">
+            <div className="flex items-center gap-2">
+              <input
+                value={b.question}
+                onChange={(e) => setBreaker(i, { question: e.target.value })}
+                placeholder="What is this?"
+                maxLength={80}
+                className={input}
+                aria-label={`Question ${i + 1}`}
+              />
+              <button
+                type="button"
+                onClick={() => set({ iceBreakers: breakers.filter((_, idx) => idx !== i) })}
+                className="shrink-0 rounded px-2 py-1 text-xs text-muted hover:text-error"
+              >
+                Remove
+              </button>
+            </div>
+            <textarea
+              value={b.answer}
+              onChange={(e) => setBreaker(i, { answer: e.target.value })}
+              placeholder="The answer they get when they tap it"
+              rows={2}
+              maxLength={1000}
+              className={`${input} resize-none`}
+              aria-label={`Answer ${i + 1}`}
+            />
+          </div>
+        ))}
+        {breakers.length < 4 && (
+          <button
+            type="button"
+            onClick={() => set({ iceBreakers: [...breakers, { question: "", answer: "" }] })}
+            className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+          >
+            + Add a question
+          </button>
+        )}
+        <p className="text-xs text-muted" data-testid="ice-breakers-live">
+          {data.liveError
+            ? `Could not check Instagram: ${data.liveError}`
+            : data.live && data.live.length > 0
+              ? `On Instagram now: ${data.live.map((q) => `"${q.question}"`).join(", ")}`
+              : "None on Instagram yet."}
+        </p>
+        <SaveButton
+          {...saveProps("ice")}
+          onClick={() =>
+            void save("ice", {
+              iceBreakers: breakers
+                .map((b) => ({ question: b.question.trim(), answer: b.answer.trim() }))
+                .filter((b) => b.question && b.answer),
+            })
+          }
+        />
+      </Card>
+
+      <Card
+        title="How you sound"
+        hint="Smart replies use this to answer comments in your voice. A few lines on who you are and how you talk is enough."
+      >
+        <textarea
+          value={draft.brandVoice ?? ""}
+          onChange={(e) => set({ brandVoice: e.target.value })}
+          placeholder="We make a calm planner for busy families. Warm, short, a little playful. No hype."
+          rows={4}
+          maxLength={2000}
+          className={`${input} resize-none`}
+        />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs text-muted">
+            Assistant
+            <select
+              value={draft.smartProvider}
+              onChange={(e) => set({ smartProvider: e.target.value as "gemini" | "claude" })}
+              className={`${input} mt-1`}
+            >
+              <option value="gemini">Gemini Flash (free)</option>
+              <option value="claude" disabled={!data.claudeAvailable}>
+                Claude{data.claudeAvailable ? "" : " (needs a key on this server)"}
+              </option>
+            </select>
+          </label>
+          <label className="text-xs text-muted">
+            Most smart replies per day
+            <input
+              type="number"
+              min={0}
+              max={10000}
+              value={draft.smartDailyLimit}
+              onChange={(e) =>
+                set({ smartDailyLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) })
+              }
+              className={`${input} mt-1`}
+            />
+          </label>
+        </div>
+        {!data.smartModelReady && (
+          <p className="text-xs text-warning">
+            No assistant key is set on this server yet, so comments get your normal
+            messages.
+          </p>
+        )}
+        <SaveButton
+          {...saveProps("voice")}
+          onClick={() =>
+            void save("voice", {
+              brandVoice: draft.brandVoice?.trim() || null,
+              smartProvider: draft.smartProvider,
+              smartDailyLimit: draft.smartDailyLimit,
+            })
+          }
+        />
+      </Card>
+
+      <Card
+        title="Email to new leads"
+        hint="When a campaign asks for an email address, the link also goes to their inbox. This is how that email looks."
+      >
+        <label className="block text-xs text-muted">
+          From name
+          <input
+            value={draft.leadEmailFromName ?? ""}
+            onChange={(e) => set({ leadEmailFromName: e.target.value })}
+            placeholder={`@${data.username}`}
+            maxLength={80}
+            className={`${input} mt-1`}
+          />
+        </label>
+        <label className="block text-xs text-muted">
+          Logo address (a link to a PNG or JPG)
+          <input
+            value={draft.leadEmailLogoUrl ?? ""}
+            onChange={(e) => set({ leadEmailLogoUrl: e.target.value })}
+            placeholder="https://…/logo.png"
+            className={`${input} mt-1`}
+          />
+        </label>
+        <label className="flex items-center gap-3 text-xs text-muted">
+          Button colour
+          <input
+            type="color"
+            value={draft.leadEmailColor || "#111111"}
+            onChange={(e) => set({ leadEmailColor: e.target.value })}
+            className="h-8 w-12 rounded border border-border bg-surface"
+          />
+        </label>
+        <SaveButton
+          {...saveProps("email")}
+          onClick={() =>
+            void save("email", {
+              leadEmailFromName: draft.leadEmailFromName?.trim() || null,
+              leadEmailLogoUrl: draft.leadEmailLogoUrl?.trim() || "",
+              leadEmailColor: draft.leadEmailColor || "",
+            })
+          }
+        />
+      </Card>
+    </div>
+  );
+}

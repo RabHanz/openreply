@@ -17,6 +17,8 @@ const {
   mockReleaseWorkspaceDMReservation,
   mockIsAutomationPaused,
   mockDecideSmartReply,
+  mockRecordInbound,
+  mockGetLastInbound,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -58,6 +60,8 @@ const {
   mockReleaseWorkspaceDMReservation: vi.fn(),
   mockIsAutomationPaused: vi.fn(async () => false),
   mockDecideSmartReply: vi.fn(),
+  mockRecordInbound: vi.fn(async () => ({ firstContact: false })),
+  mockGetLastInbound: vi.fn(async () => new Date()),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -118,6 +122,8 @@ vi.mock("@/lib/smart/store", () => ({ redisSmartStore: {} }));
 
 vi.mock("@/lib/contacts", () => ({
   isAutomationPaused: mockIsAutomationPaused,
+  recordInbound: mockRecordInbound,
+  getLastInbound: mockGetLastInbound,
 }));
 
 vi.mock("@/lib/ops/worker-health", () => ({
@@ -1268,5 +1274,49 @@ describe("DM Worker — story triggers", () => {
     expect(where.storyReplyTriggerEnabled).toBe(true);
     expect(where.dmTriggerEnabled).toBeUndefined();
     expect(mockMatchKeywords).toHaveBeenCalledWith("LINK", mockAutomation.keywords, true);
+  });
+});
+
+describe("DM Worker — welcome message and ice breakers", () => {
+  const dm = (data: Record<string, unknown> = {}) => ({
+    name: "process-message",
+    data: { instagramAccountId: "ig_456", messageId: "mid_w", messageText: "hello there", senderId: "new_person", ...data },
+    id: "j",
+    attemptsMade: 0,
+  });
+  const account = {
+    accessToken: "enc",
+    welcomeMessageEnabled: true,
+    welcomeMessage: "Hi! Thanks for writing.",
+    iceBreakers: [{ question: "What is it?", answer: "A calmer week, in one app." }],
+  };
+
+  beforeEach(() => {
+    mockPrisma.automation.findMany.mockResolvedValue([]);
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue(account);
+  });
+
+  it("welcomes someone new whose first DM no campaign answers", async () => {
+    mockRecordInbound.mockResolvedValueOnce({ firstContact: true });
+    await getProcessor()(dm());
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "new_person", "Hi! Thanks for writing.");
+  });
+
+  it("does not welcome someone who wrote before", async () => {
+    await getProcessor()(dm());
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not welcome when a campaign answered instead", async () => {
+    mockRecordInbound.mockResolvedValueOnce({ firstContact: true });
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, dmTriggerEnabled: true }]);
+    await getProcessor()(dm({ messageText: "LINK" }));
+    expect(mockSendDirectMessage).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), "Hi! Thanks for writing.");
+  });
+
+  it("answers a tapped ice breaker with its saved answer", async () => {
+    await getProcessor()(createMockPostbackJob({ instagramAccountId: "ig_456", userId: "u1", payload: "icebreaker:0" }));
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "A calmer week, in one app.");
+    expect(mockRecordInbound).toHaveBeenCalledWith("ig_456", "u1");
   });
 });

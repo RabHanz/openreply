@@ -139,6 +139,16 @@ model InstagramAccount {
   smartProvider     String   @default("gemini")
   /// Most model calls per day for this account; past it, replies use the templates.
   smartDailyLimit   Int      @default(200)
+  /// Sent once, the first time someone DMs the account and no campaign answers.
+  welcomeMessageEnabled Boolean @default(false)
+  welcomeMessage        String?
+  /// Up to 4 { question, answer } pairs. The questions are set on Instagram
+  /// through the API; the answers live here and go out when one is tapped.
+  iceBreakers           Json    @default("[]")
+  /// How the resource email looks when a lead leaves an email address.
+  leadEmailFromName     String?
+  leadEmailLogoUrl      String?
+  leadEmailColor        String?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -166,6 +176,9 @@ model Contact {
   /// for Meta's Handover Protocol, which Unified Login does not offer.
   automationPaused   Boolean  @default(false)
   pausedAt           DateTime?
+  /// Their last message, button tap or mention: Instagram's 24-hour window
+  /// runs from here, and follow-ups stop when it moves.
+  lastInboundAt      DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 

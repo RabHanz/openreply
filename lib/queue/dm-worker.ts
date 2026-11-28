@@ -33,7 +33,7 @@ import {
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
-import { isAutomationPaused } from "@/lib/contacts";
+import { isAutomationPaused, recordInbound } from "@/lib/contacts";
 import { decideSmartReply, type SmartDecision } from "@/lib/smart/decide";
 import { redisSmartStore } from "@/lib/smart/store";
 import {
@@ -835,10 +835,60 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
  * The postback payload is `reveal:<automationId>`; the sender is the user's
  * IGSID (same id as their comment author id), which we DM directly.
  */
+type IceBreaker = { question: string; answer: string };
+
+/** Someone tapped one of the account's ice-breaker questions: send its answer. */
+async function answerIceBreaker(
+  instagramAccountId: string,
+  userId: string,
+  payload: string
+): Promise<void> {
+  const index = Number(payload.slice("icebreaker:".length));
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { accessToken: true, iceBreakers: true },
+  });
+  const item = (account?.iceBreakers as IceBreaker[] | undefined)?.[index];
+  if (!account?.accessToken || !item?.answer?.trim()) return;
+  await sendDirectMessage(
+    decryptToken(account.accessToken),
+    instagramAccountId,
+    userId,
+    item.answer.trim()
+  );
+}
+
+/** First DM from someone new, and no campaign answered it: say hello once. */
+async function sendWelcome(instagramAccountId: string, userId: string): Promise<void> {
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { accessToken: true, welcomeMessageEnabled: true, welcomeMessage: true },
+  });
+  const text = account?.welcomeMessage?.trim();
+  if (!account?.accessToken || !account.welcomeMessageEnabled || !text) return;
+  try {
+    await sendDirectMessage(
+      decryptToken(account.accessToken),
+      instagramAccountId,
+      userId,
+      text
+    );
+  } catch (error) {
+    console.log("[DM Worker] Welcome message not sent:", formatError(error));
+  }
+}
+
 async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   const { instagramAccountId, userId, payload, fallback } = job.data;
 
+  // A tap is the person acting, so it opens the window; a read fallback is not.
+  if (!fallback) await recordInbound(instagramAccountId, userId);
   if (await isAutomationPaused(instagramAccountId, userId)) return;
+
+  if (payload.startsWith("icebreaker:")) {
+    await answerIceBreaker(instagramAccountId, userId, payload);
+    return;
+  }
 
   const isFollowCheck = payload.startsWith("followcheck:");
   if (!isFollowCheck && !payload.startsWith("reveal:")) return;
@@ -1100,6 +1150,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
   const kind = job.data.kind ?? "dm";
 
+  const { firstContact } = await recordInbound(instagramAccountId, senderId);
   if (await isAutomationPaused(instagramAccountId, senderId)) return;
 
   // Each kind of message has its own switch on the campaign.
@@ -1128,6 +1179,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   });
 
   const dedupeId = `dm:${messageId}`;
+  let answered = false;
 
   for (const automation of automations) {
     // A story mention has no words to match: the mention itself is the trigger.
@@ -1141,6 +1193,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
           );
 
     if (!matchResult.matched) continue;
+    answered = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1354,6 +1407,10 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       });
       throw error;
     }
+  }
+
+  if (!answered && firstContact && kind === "dm" && !job.data.quickReplyPayload) {
+    await sendWelcome(instagramAccountId, senderId);
   }
 }
 
