@@ -320,6 +320,19 @@ export default function CampaignsPage() {
               onChange={handleAccountChange}
             />
           )}
+          {automations.some((a) => a.isActive) && (
+            <button
+              type="button"
+              onClick={() => {
+                const live = automations.filter((a) => a.isActive);
+                if (!window.confirm(`Pause all ${live.length} live campaigns?`)) return;
+                live.forEach((a) => void toggleActive(a.id, true));
+              }}
+              className="flex-1 rounded border border-border px-4 py-2 text-center text-sm font-medium text-muted hover:text-foreground sm:flex-none"
+            >
+              Pause all
+            </button>
+          )}
           <Link
             href="/campaigns/import"
             className="flex-1 rounded border border-border px-4 py-2 text-center text-sm font-medium text-muted hover:text-foreground sm:flex-none"

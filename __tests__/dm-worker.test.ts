@@ -46,6 +46,10 @@ const {
     instagramAccount: {
       findUnique: vi.fn(),
     },
+    contact: {
+      findUnique: vi.fn(async (): Promise<{ lastDefaultReplyAt: Date | null } | null> => null),
+      update: vi.fn(async () => ({})),
+    },
     operationalEvent: {
       create: vi.fn(),
     },
@@ -1631,7 +1635,7 @@ describe("DM Worker — ManyChat parity: triggers, A/B, tags, cards, menu", () =
   it("tags the person once the DM went", async () => {
     mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, name: "Fridge", addTags: ["fridge"] }]);
     await getProcessor()(createMockJob());
-    expect(mockTagContact).toHaveBeenCalledWith("ig_account_row_1", "commenter_999", ["fridge"]);
+    expect(mockTagContact).toHaveBeenCalledWith("ig_account_row_1", "commenter_999", ["fridge"], undefined, []);
   });
 
   it("sends cards after the link in an open conversation", async () => {
@@ -1650,5 +1654,43 @@ describe("DM Worker — ManyChat parity: triggers, A/B, tags, cards, menu", () =
       createMockPostbackJob({ instagramAccountId: "ig_456", userId: "u1", payload: "menu:0" })
     );
     expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "From $5.");
+  });
+});
+
+describe("DM Worker — remove tags, start another campaign, default reply", () => {
+  it("adds and removes tags together", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, addTags: ["warm"], removeTags: ["cold"] }]);
+    await getProcessor()(createMockJob());
+    expect(mockTagContact).toHaveBeenCalledWith("ig_account_row_1", "commenter_999", ["warm"], undefined, ["cold"]);
+  });
+
+  it("a quick-reply button can start another campaign of the same account", async () => {
+    const first = { ...mockAutomation, quickReplies: [{ title: "More", reply: "Sure!", campaignId: "auto_next" }] };
+    const next = { ...mockAutomation, id: "auto_next", dmMessage: "Here is the next one" };
+    mockPrisma.automation.findFirst.mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+    await getProcessor()({
+      name: "process-message",
+      data: { instagramAccountId: "ig_456", messageId: "m_q", messageText: "More", senderId: "u1", quickReplyPayload: "qr:auto_789:0" },
+      id: "j",
+      attemptsMade: 0,
+    });
+    expect(mockPrisma.automation.findFirst.mock.calls[1][0].where).toMatchObject({ id: "auto_next", instagramAccountId: "ig_account_row_1" });
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "Sure!");
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "Here is the next one");
+  });
+
+  it("sends the default reply to someone known when nothing matched, once a day", async () => {
+    const msg = { name: "process-message", data: { instagramAccountId: "ig_456", messageId: "m_d", messageText: "hello?", senderId: "u1" }, id: "j", attemptsMade: 0 };
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, dmTriggerEnabled: true }]);
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({ id: "ig_account_row_1", accessToken: "enc", defaultReplyMessage: "Back soon!" });
+    await getProcessor()(msg);
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "Back soon!");
+    expect(mockPrisma.contact.update).toHaveBeenCalled();
+
+    mockSendDirectMessage.mockClear();
+    mockPrisma.contact.findUnique.mockResolvedValueOnce({ lastDefaultReplyAt: new Date() });
+    await getProcessor()(msg);
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
   });
 });

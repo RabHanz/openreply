@@ -6,6 +6,7 @@
  * apart from the main builder so each piece stays small and readable.
  */
 
+import { useEffect, useState } from "react";
 import { Section, Toggle } from "@/components/form-bits";
 import AttachmentPicker from "@/components/attachment-picker";
 import { attachmentsOf, type Attachment } from "@/lib/media";
@@ -13,6 +14,7 @@ import { attachmentsOf, type Attachment } from "@/lib/media";
 export interface QuickReplyOption {
   title: string;
   reply: string;
+  campaignId?: string;
 }
 export interface FollowUpStep {
   delayMinutes: number;
@@ -42,6 +44,7 @@ export interface CampaignExtras {
   adTriggerEnabled: boolean;
   adIds: string[];
   addTags: string[];
+  removeTags: string[];
   dmMessageVariants: string[];
   dmCards: CardItem[];
 }
@@ -76,6 +79,7 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   adTriggerEnabled: false,
   adIds: [],
   addTags: [],
+  removeTags: [],
   dmMessageVariants: [],
   dmCards: [],
 };
@@ -104,6 +108,7 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     adTriggerEnabled: Boolean(c.adTriggerEnabled),
     adIds: Array.isArray(c.adIds) ? (c.adIds as string[]) : [],
     addTags: Array.isArray(c.addTags) ? (c.addTags as string[]) : [],
+    removeTags: Array.isArray(c.removeTags) ? (c.removeTags as string[]) : [],
     dmMessageVariants: Array.isArray(c.dmMessageVariants) ? (c.dmMessageVariants as string[]) : [],
     dmCards: Array.isArray(c.dmCards) ? (c.dmCards as CardItem[]) : [],
   };
@@ -134,7 +139,7 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
   return {
     ...e,
     quickReplies: e.quickReplies
-      .map((q) => ({ title: q.title.trim(), reply: q.reply.trim() }))
+      .map((q) => ({ title: q.title.trim(), reply: q.reply.trim(), ...(q.campaignId ? { campaignId: q.campaignId } : {}) }))
       .filter((q) => q.title && q.reply),
     followUpSteps: e.followUpSteps
       .map((s) => ({ delayMinutes: s.delayMinutes, message: s.message.trim(), attachments: s.attachments ?? [] }))
@@ -142,6 +147,7 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
     refKey: e.refKey.trim(),
     adIds: e.adIds.map((a) => a.trim()).filter(Boolean),
     addTags: e.addTags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+    removeTags: e.removeTags.map((t) => t.trim().toLowerCase()).filter(Boolean),
     dmMessageVariants: e.dmMessageVariants.map((v) => v.trim()).filter(Boolean),
     dmCards: e.dmCards
       .map((c) => ({
@@ -170,6 +176,14 @@ export default function CampaignExtrasPanel({
   firstFollowUpDelay: number;
 }) {
   const set = (patch: Partial<CampaignExtras>) => onChange({ ...value, ...patch });
+  // Other campaigns a quick-reply button can start.
+  const [campaigns, setCampaigns] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    fetch("/api/automations", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((p) => p.success && setCampaigns(p.data.map((c: { id: string; name: string }) => ({ id: c.id, name: c.name }))))
+      .catch(() => setCampaigns([]));
+  }, []);
   const totalMinutes =
     firstFollowUpDelay + value.followUpSteps.reduce((t, s) => t + s.delayMinutes, 0);
   const setStep = (i: number, patch: Partial<FollowUpStep>) =>
@@ -266,6 +280,21 @@ export default function CampaignExtrasPanel({
               className={`${inputClass} resize-none`}
               aria-label={`Reply ${i + 1}`}
             />
+            {campaigns.length > 0 && (
+              <select
+                value={q.campaignId ?? ""}
+                onChange={(e) => setQuick(i, { campaignId: e.target.value || undefined })}
+                className={inputClass}
+                aria-label={`Campaign button ${i + 1} starts`}
+              >
+                <option value="">Then nothing else</option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Then start: {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => set({ quickReplies: value.quickReplies.filter((_, idx) => idx !== i) })}
@@ -437,9 +466,16 @@ export default function CampaignExtrasPanel({
           className={inputClass}
           aria-label="Tags"
         />
+        <input
+          value={value.removeTags.join(",")}
+          onChange={(e) => set({ removeTags: words(e.target.value) })}
+          placeholder="Tags to take off, e.g. cold-lead"
+          className={inputClass}
+          aria-label="Tags to remove"
+        />
         <p className="text-xs text-muted">
-          Everyone this campaign answers gets these tags. Send a broadcast to a tag, or download
-          the contacts with their tags and answers.
+          Everyone this campaign answers gets the first tags and loses the second. Send a broadcast
+          to a tag, or download the contacts with their tags and answers.
         </p>
       </Section>
 

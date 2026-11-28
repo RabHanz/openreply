@@ -32,6 +32,7 @@ interface AccountSetup {
   iceBreakers: IceBreaker[];
   persistentMenu: MenuItem[];
   outgoingWebhookUrl: string | null;
+  defaultReplyMessage: string | null;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
   leadEmailColor: string | null;
@@ -175,6 +176,25 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
               welcomeMessage: draft.welcomeMessage?.trim() || null,
             })
           }
+        />
+      </Card>
+
+      <Card
+        title="Default reply"
+        hint="For people who wrote before: when a message matches no campaign, this goes out, at most once a day per person. Leave it empty to stay quiet."
+      >
+        <textarea
+          value={draft.defaultReplyMessage ?? ""}
+          onChange={(e) => set({ defaultReplyMessage: e.target.value })}
+          placeholder="Thanks for the message! I read every one and will reply soon."
+          rows={3}
+          maxLength={1000}
+          className={`${input} resize-none`}
+          aria-label="Default reply"
+        />
+        <SaveButton
+          {...saveProps("default")}
+          onClick={() => void save("default", { defaultReplyMessage: draft.defaultReplyMessage?.trim() || null })}
         />
       </Card>
 

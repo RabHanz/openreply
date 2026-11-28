@@ -37,12 +37,15 @@ const parityFields = {
   adTriggerEnabled: z.boolean().optional(),
   adIds: z.array(z.string().trim().regex(/^\d{5,30}$/, "An ad id is a number from Ads Manager")).max(20).optional(),
   addTags: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+  removeTags: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
   dmMessageVariants: z.array(z.string().max(1000)).max(4).optional(),
   dmCards: z.array(card).max(10).optional(),
 };
 const quickReply = z.object({
   title: z.string().trim().min(1).max(20),
   reply: z.string().trim().min(1).max(1000),
+  // Start another campaign of the same account when tapped.
+  campaignId: z.string().min(1).max(64).optional(),
 });
 
 // Every follow-up has to land inside Instagram's 24-hour window, which opens
@@ -539,6 +542,7 @@ export async function POST(request: NextRequest) {
       adTriggerEnabled: parsed.data.adTriggerEnabled ?? false,
       adIds: parsed.data.adIds ?? [],
       addTags: (parsed.data.addTags ?? []).map((t) => t.toLowerCase()),
+      removeTags: (parsed.data.removeTags ?? []).map((t) => t.toLowerCase()),
       dmMessageVariants: (parsed.data.dmMessageVariants ?? []).map((v) => v.trim()).filter(Boolean),
       dmCards: parsed.data.dmCards ?? [],
       workspaceId,
@@ -657,6 +661,7 @@ export async function PATCH(request: NextRequest) {
   // Keep the public-reply variations list and the legacy single field in sync.
   if (automationData.refKey === "") automationData.refKey = null;
   if (automationData.addTags) automationData.addTags = automationData.addTags.map((t) => t.toLowerCase());
+  if (automationData.removeTags) automationData.removeTags = automationData.removeTags.map((t) => t.toLowerCase());
   if (automationData.dmMessageVariants) {
     automationData.dmMessageVariants = automationData.dmMessageVariants.map((v) => v.trim()).filter(Boolean);
   }

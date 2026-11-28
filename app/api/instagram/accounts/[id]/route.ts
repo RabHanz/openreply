@@ -37,6 +37,7 @@ const menuItemSchema = z
 
 const patchSchema = z.object({
   persistentMenu: z.array(menuItemSchema).max(5).optional(),
+  defaultReplyMessage: z.string().max(1000).nullable().optional(),
   outgoingWebhookUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
   brandVoice: z.string().max(2000).nullable().optional(),
   smartProvider: z.enum(["gemini", "claude"]).optional(),
@@ -65,6 +66,7 @@ const SELECT = {
   iceBreakers: true,
   persistentMenu: true,
   outgoingWebhookUrl: true,
+  defaultReplyMessage: true,
   leadEmailFromName: true,
   leadEmailLogoUrl: true,
   leadEmailColor: true,

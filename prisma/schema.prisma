@@ -154,6 +154,8 @@ model InstagramAccount {
   persistentMenu        Json    @default("[]")
   /// POSTed a JSON event for every DM sent and lead captured (Zapier, Make, Sheets).
   outgoingWebhookUrl    String?
+  /// Sent when someone who wrote before sends a message no campaign answers; once a day per person.
+  defaultReplyMessage   String?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -194,6 +196,8 @@ model Contact {
   tags               String[] @default([])
   /// Answers they gave (lead capture, a question): { fieldName: value }.
   fields             Json     @default("{}")
+  /// When the account's default reply last went to this person (at most once a day).
+  lastDefaultReplyAt DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -296,6 +300,7 @@ model Automation {
   adIds               String[] @default([])
   // Tags added to the contact when this campaign answers them.
   addTags             String[] @default([])
+  removeTags          String[] @default([])
   // A/B: other versions of dmMessage, picked at random per person; DmLog.variant
   // records which one went (0 = dmMessage).
   dmMessageVariants   String[] @default([])

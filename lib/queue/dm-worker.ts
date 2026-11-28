@@ -56,7 +56,6 @@ import {
   leadKindOf,
   LEAD_PROMPT_DEFAULT,
   LEAD_RETRY,
-  type LeadKind,
 } from "@/lib/leads";
 import { sendLeadEmail } from "@/lib/email/lead-resource";
 import { decideSmartReply, type SmartDecision } from "@/lib/smart/decide";
@@ -199,13 +198,16 @@ type SentCampaign = {
   name: string;
   instagramAccountId: string;
   addTags?: string[] | null;
+  removeTags?: string[] | null;
   instagramAccount: { username?: string; outgoingWebhookUrl?: string | null };
 };
 
 /** After a DM went: tag the person and tell the owner's webhook. Never throws. */
 async function afterSent(automation: SentCampaign, igsid: string, username: string | null, data?: Record<string, unknown>) {
   try {
-    if (automation.addTags?.length) await tagContact(automation.instagramAccountId, igsid, automation.addTags);
+    if (automation.addTags?.length || automation.removeTags?.length) {
+      await tagContact(automation.instagramAccountId, igsid, automation.addTags ?? [], undefined, automation.removeTags ?? []);
+    }
   } catch (error) {
     console.log("[DM Worker] Tags not saved:", formatError(error));
   }
@@ -316,7 +318,7 @@ async function sendRevealText(
 }
 
 type FollowUpStep = { delayMinutes: number; message: string; attachments?: unknown };
-type QuickReplyOption = { title: string; reply: string };
+type QuickReplyOption = { title: string; reply: string; campaignId?: string };
 
 type FlowAutomation = RevealAutomation & {
   id: string;
@@ -542,12 +544,20 @@ async function handleQuickReply(
   ) {
     return false;
   }
-  await sendDirectMessage(
-    decryptToken(automation.instagramAccount.accessToken),
-    instagramAccountId,
-    senderId,
-    option.reply
-  );
+  const accessToken = decryptToken(automation.instagramAccount.accessToken);
+  await sendDirectMessage(accessToken, instagramAccountId, senderId, option.reply);
+  // "Start another campaign": the tap runs that campaign's DM in this open conversation.
+  if (option.campaignId) {
+    const next = await prisma.automation.findFirst({
+      where: { id: option.campaignId, isActive: true, instagramAccountId: automation.instagramAccountId },
+      include: FLOW_INCLUDE,
+    });
+    if (next) {
+      const { automation: picked } = pickVariant(next);
+      await deliverOrAskForLead(accessToken, picked, senderId, null, "quick reply chain");
+      await afterSent(next, senderId, null, { trigger: "quick_reply", from: automation.id });
+    }
+  }
   return true;
 }
 
@@ -1297,6 +1307,25 @@ async function sendWelcome(instagramAccountId: string, userId: string): Promise<
   }
 }
 
+/** Someone who wrote before sends something no campaign answers: once a day at most. */
+async function sendDefaultReply(instagramAccountId: string, userId: string): Promise<void> {
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { id: true, accessToken: true, defaultReplyMessage: true },
+  });
+  const text = account?.defaultReplyMessage?.trim();
+  if (!account?.accessToken || !text) return;
+  const where = { instagramAccountId_igsid: { instagramAccountId: account.id, igsid: userId } };
+  const contact = await prisma.contact.findUnique({ where, select: { lastDefaultReplyAt: true } });
+  if (contact?.lastDefaultReplyAt && Date.now() - contact.lastDefaultReplyAt.getTime() < 24 * 3600_000) return;
+  try {
+    await sendDirectMessage(decryptToken(account.accessToken), instagramAccountId, userId, text);
+    await prisma.contact.update({ where, data: { lastDefaultReplyAt: new Date() } });
+  } catch (error) {
+    console.log("[DM Worker] Default reply not sent:", formatError(error));
+  }
+}
+
 async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   const { instagramAccountId, userId, payload, fallback } = job.data;
 
@@ -1934,8 +1963,9 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
     }
   }
 
-  if (!answered && firstContact && kind === "dm" && !job.data.quickReplyPayload) {
-    await sendWelcome(instagramAccountId, senderId);
+  if (!answered && kind === "dm" && !job.data.quickReplyPayload) {
+    if (firstContact) await sendWelcome(instagramAccountId, senderId);
+    else await sendDefaultReply(instagramAccountId, senderId);
   }
 }
 

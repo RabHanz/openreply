@@ -142,13 +142,16 @@ export async function tagContact(
   instagramAccountRowId: string,
   igsid: string,
   tags: string[],
-  fields?: Record<string, string>
+  fields?: Record<string, string>,
+  removeTags: string[] = []
 ): Promise<void> {
-  const clean = tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
-  if (clean.length === 0 && !fields) return;
+  const norm = (list: string[]) => list.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const clean = norm(tags);
+  const drop = new Set(norm(removeTags));
+  if (clean.length === 0 && drop.size === 0 && !fields) return;
   const where = { instagramAccountId_igsid: { instagramAccountId: instagramAccountRowId, igsid } };
   const existing = await prisma.contact.findUnique({ where, select: { tags: true, fields: true } });
-  const nextTags = [...new Set([...(existing?.tags ?? []), ...clean])];
+  const nextTags = [...new Set([...(existing?.tags ?? []), ...clean])].filter((t) => !drop.has(t));
   const nextFields = { ...((existing?.fields as Record<string, string> | null) ?? {}), ...(fields ?? {}) };
   await prisma.contact.upsert({
     where,
