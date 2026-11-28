@@ -73,17 +73,3 @@ describe("M-217 voice: matched to the comment", () => {
   });
 });
 
-import { answerDm, looksLikeQuestion } from "../lib/smart/dm-answer";
-describe("DM questions", () => {
-  it("only asks the model about questions, and only from what the account wrote", async () => {
-    expect(looksLikeQuestion("how do I print it")).toBe(true);
-    expect(looksLikeQuestion("love this")).toBe(false);
-    const call = vi.fn(async () => '{"answer":"Yes, it prints on US Letter and A4."}');
-    expect(await answerDm({ text: "Does it print on letter paper?", brandVoice: "Printables fit US Letter and A4.", recent: [] }, call)).toBe(
-      "Yes, it prints on US Letter and A4."
-    );
-    expect(await answerDm({ text: "Does it print?", brandVoice: null, recent: [] }, call)).toBeNull();
-    const unsure = vi.fn(async () => '{"answer":null}');
-    expect(await answerDm({ text: "What's the price?", brandVoice: "We make printables.", recent: [] }, unsure)).toBeNull();
-  });
-});

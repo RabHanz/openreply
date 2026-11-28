@@ -149,3 +149,15 @@ describe("scheduled broadcasts and inbox assignment", () => {
     expect(await assignContact("w1", "acc1", "u1", "user1")).toEqual({ assignedToUserId: "user1" });
   });
 });
+
+import { postFits } from "../lib/queue/dm-worker";
+describe("keywords armed ahead of their post", () => {
+  const audit = { postsAfter: new Date("2026-12-01T00:00:00Z"), captionMustHaveKeyword: true, keywords: ["AUDIT"] };
+  it("fires only on a newer post whose caption carries the word", () => {
+    expect(postFits(audit, { caption: "Comment AUDIT for the sheet", timestamp: "2026-12-02T15:00:00+0000" })).toBe(true);
+    expect(postFits(audit, { caption: "Comment AUDIT for the sheet", timestamp: "2026-11-20T15:00:00+0000" })).toBe(false);
+    expect(postFits(audit, { caption: "an auditorium story", timestamp: "2026-12-02T15:00:00+0000" })).toBe(false);
+    expect(postFits(audit, { caption: "", timestamp: "" })).toBe(false);
+    expect(postFits({ keywords: ["FRIDGE"] }, { caption: "", timestamp: "" })).toBe(true);
+  });
+});

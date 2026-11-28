@@ -36,19 +36,54 @@ import { emitEvent } from "@/lib/outgoing-webhook";
 import { prepareForContact } from "@/lib/flow-steps";
 import { pushLead } from "@/lib/integrations";
 import { pickFallback, writePublicReply } from "@/lib/smart/public-reply";
-import { answerDm } from "@/lib/smart/dm-answer";
+import { decideDm } from "@/lib/smart/dm-answer";
 
 // Captions and permalinks change rarely; one read per post per worker process is enough.
-const mediaCache = new Map<string, { caption: string; permalink: string }>();
+const mediaCache = new Map<string, { caption: string; permalink: string; timestamp: string }>();
 async function mediaInfo(accessToken: string, mediaId: string) {
   if (!mediaCache.has(mediaId)) {
     const info = await getMediaInfo(accessToken, mediaId).catch(() => null);
-    if (!info) return { caption: "", permalink: "" }; // not cached: try again next comment
+    if (!info) return { caption: "", permalink: "", timestamp: "" }; // not cached: try again next comment
     mediaCache.set(mediaId, info);
   }
   return mediaCache.get(mediaId)!;
 }
 const postTopic = async (accessToken: string, mediaId: string) => (await mediaInfo(accessToken, mediaId)).caption;
+
+/**
+ * A campaign armed ahead of its post: the post must be newer than postsAfter
+ * and, when asked, carry one of the keywords in its caption. Unknown post: no.
+ */
+export function postFits(
+  campaign: { postsAfter?: Date | null; captionMustHaveKeyword?: boolean | null; keywords: string[] },
+  info: { caption: string; timestamp: string }
+): boolean {
+  if (campaign.postsAfter) {
+    const at = Date.parse(info.timestamp);
+    if (Number.isNaN(at) || at < campaign.postsAfter.getTime()) return false;
+  }
+  if (campaign.captionMustHaveKeyword) {
+    const caption = info.caption.toLowerCase();
+    if (!campaign.keywords.some((k) => new RegExp(`\\b${k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(caption))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function postFitsCampaign(
+  campaign: { postsAfter?: Date | null; captionMustHaveKeyword?: boolean | null; keywords: string[]; instagramAccount: { accessToken: string } },
+  mediaId: string
+): Promise<boolean> {
+  if (!campaign.postsAfter && !campaign.captionMustHaveKeyword) return true;
+  let token: string;
+  try {
+    token = decryptToken(campaign.instagramAccount.accessToken);
+  } catch {
+    return false;
+  }
+  return postFits(campaign, await mediaInfo(token, mediaId));
+}
 
 /** Smart replies on every comment, no keywords: talks in public, never DMs. */
 export function isEngagement(a: { keywords: string[]; smartRepliesEnabled: boolean; matchAnyWord: boolean }): boolean {
@@ -835,6 +870,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
   for (const campaign of automations) {
     if (handled && isEngagement(campaign)) continue;
+    if (!(await postFitsCampaign(campaign, mediaId))) continue;
     const { automation: picked, variant } = pickVariant(campaign);
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = picked.matchAnyWord
@@ -1428,28 +1464,58 @@ async function sendWelcome(instagramAccountId: string, userId: string): Promise<
   }
 }
 
-/** A question in the DMs no campaign answered: answer it from what the account says about itself. */
+/**
+ * A message no campaign answered: lib/smart/dm-answer.ts sorts it and writes
+ * the reply. Feedback and anything a person must handle go out as webhook
+ * events (dm_feedback, dm_escalation) for the owner's tools to relay.
+ * Returns true when it handled the message (replied, or chose silence for spam).
+ */
 async function sendSmartDmAnswer(instagramAccountId: string, userId: string, text: string): Promise<boolean> {
   const account = await prisma.instagramAccount.findUnique({
     where: { instagramId: instagramAccountId },
-    select: { accessToken: true, brandVoice: true, smartDmAnswersEnabled: true, workspaceId: true },
+    select: {
+      accessToken: true,
+      username: true,
+      smartDmAnswersEnabled: true,
+      knowledgeUrl: true,
+      workspaceId: true,
+      outgoingWebhookUrl: true,
+    },
   });
   if (!account?.smartDmAnswersEnabled || !account.accessToken) return false;
-  const answer = await answerDm({ text, brandVoice: account.brandVoice, recent: [] });
+  let decision: Awaited<ReturnType<typeof decideDm>> = null;
+  try {
+    decision = await decideDm({ text, brand: "The Margin", knowledgeUrl: account.knowledgeUrl, recent: [] });
+  } catch (error) {
+    console.log("[DM Worker] DM decision failed:", formatError(error));
+  }
   // Every decision is logged, answered or not.
   await prisma.operationalEvent
     .create({
       data: {
         workspaceId: account.workspaceId,
         source: "WORKER",
-        message: answer ? "DM question answered" : "DM question left for the default reply",
-        payload: { instagramAccountId, userId, question: text.slice(0, 500), answer },
+        level: decision?.category === "sensitive" ? "WARNING" : "INFO",
+        message: `DM ${decision?.category ?? "undecided"}: ${decision?.reply ? "answered" : "no reply"}`,
+        payload: { instagramAccountId, userId, message: text.slice(0, 1000), decision },
       },
     })
     .catch(() => undefined);
-  if (!answer) return false;
+  if (!decision) return false;
+  if (decision.category === "feedback" || decision.category === "sensitive") {
+    await emitEvent(account.outgoingWebhookUrl, {
+      event: decision.category === "sensitive" ? "dm_escalation" : "dm_feedback",
+      account: account.username,
+      campaignId: "",
+      campaignName: "",
+      contactId: userId,
+      data: { message: text.slice(0, 2000), reply: decision.reply },
+    });
+  }
+  if (decision.category === "spam") return true;
+  if (!decision.reply) return false;
   try {
-    await sendDirectMessage(decryptToken(account.accessToken), instagramAccountId, userId, answer);
+    await sendDirectMessage(decryptToken(account.accessToken), instagramAccountId, userId, decision.reply);
     return true;
   } catch (error) {
     console.log("[DM Worker] DM answer not sent:", formatError(error));
@@ -2117,8 +2183,9 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
     }
   }
 
-  if (!answered && kind === "dm" && !job.data.quickReplyPayload) {
+  if (!answered && (kind === "dm" || kind === "story_reply") && !job.data.quickReplyPayload) {
     if (await sendSmartDmAnswer(instagramAccountId, senderId, messageText)) return;
+    if (kind !== "dm") return;
     if (firstContact) await sendWelcome(instagramAccountId, senderId);
     else await sendDefaultReply(instagramAccountId, senderId);
   }

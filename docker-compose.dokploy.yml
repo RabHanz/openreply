@@ -69,6 +69,10 @@ x-app-env: &app-env
   GEMINI_API_KEY_11: ${GEMINI_API_KEY_11:-}
   GEMINI_API_KEY_12: ${GEMINI_API_KEY_12:-}
   ANTHROPIC_API_KEY: ${OPENREPLY_ANTHROPIC_API_KEY:-}
+  # Claude Sonnet on the subscription, via the host's openreply-claude-bridge on
+  # this compose network's gateway. Unset: Gemini, as before.
+  CLAUDE_BRIDGE_URL: ${CLAUDE_BRIDGE_URL:-}
+  CLAUDE_BRIDGE_TOKEN: ${CLAUDE_BRIDGE_TOKEN:-}
   SMART_REPLY_GEMINI_MODEL: ${SMART_REPLY_GEMINI_MODEL:-}
   SMART_REPLY_CLAUDE_MODEL: ${SMART_REPLY_CLAUDE_MODEL:-}
 

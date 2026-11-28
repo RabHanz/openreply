@@ -9,7 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
  * Claude runs only when an account picks it AND this service has its own
  * ANTHROPIC_API_KEY; otherwise it quietly stays on Gemini.
  */
-export type SmartProvider = "gemini" | "claude";
+export type SmartProvider = "gemini" | "claude" | "claude-cli";
 
 export const SMART_TIMEOUT_MS = 5_000;
 
@@ -43,8 +43,35 @@ const GEMINI_SCHEMA = {
 // Rotate the starting key so one key does not take every call.
 let geminiCursor = 0;
 
+/**
+ * Claude Sonnet on the Director's subscription, through the host's
+ * openreply-claude-bridge (VentureOS scripts/ops/openreply-claude-bridge.ts),
+ * comes first whenever this service has the bridge's address and token
+ * (Director, 29 Nov 2026). Gemini stays the fallback.
+ */
+export function claudeBridgeConfigured(): boolean {
+  return Boolean(process.env.CLAUDE_BRIDGE_URL?.trim() && process.env.CLAUDE_BRIDGE_TOKEN?.trim());
+}
+
 export function resolveProvider(wanted: string | null | undefined): SmartProvider {
+  if (claudeBridgeConfigured()) return "claude-cli";
   return wanted === "claude" && process.env.ANTHROPIC_API_KEY ? "claude" : "gemini";
+}
+
+// The CLI takes a few seconds to start; past this, the reply waits in the queue instead.
+const BRIDGE_TIMEOUT_MS = 30_000;
+
+async function callBridge(system: string, user: string): Promise<string> {
+  const res = await fetch(`${process.env.CLAUDE_BRIDGE_URL!.replace(/\/$/, "")}/complete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.CLAUDE_BRIDGE_TOKEN}` },
+    body: JSON.stringify({ system, user }),
+    signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Claude bridge ${res.status}`);
+  const data = (await res.json()) as { text?: string };
+  if (!data.text) throw new Error("Claude bridge returned no text");
+  return data.text;
 }
 
 export function smartModelConfigured(): boolean {
@@ -130,6 +157,13 @@ export async function callSmartModel(opts: {
   geminiSchema?: Record<string, unknown>;
   timeoutMs?: number;
 }): Promise<string> {
+  if (opts.provider === "claude-cli") {
+    try {
+      return await callBridge(opts.system, opts.user);
+    } catch (error) {
+      console.log("[smart] Claude bridge failed, trying Gemini:", error instanceof Error ? error.message : error);
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? SMART_TIMEOUT_MS);
   try {

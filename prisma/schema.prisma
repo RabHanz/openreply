@@ -169,6 +169,8 @@ model InstagramAccount {
   excludedPostCodes     String[] @default([])
   /// Answer questions in the DMs that no campaign answers, from brandVoice only.
   smartDmAnswersEnabled Boolean  @default(false)
+  /// The docs DM answers come from (an llms-full.txt or any plain-text page).
+  knowledgeUrl          String?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -294,6 +296,11 @@ model Automation {
   // Write each public reply with the model: short, personal, about the post,
   // never repeated on it. The messages above are the fallback.
   smartPublicReplyEnabled Boolean @default(false)
+  // Armed ahead of a post on "any post": only posts published after postsAfter,
+  // and (when set) only posts whose caption carries one of the keywords, so the
+  // word appearing by chance under an older post never fires it.
+  postsAfter             DateTime?
+  captionMustHaveKeyword Boolean  @default(false)
   isActive       Boolean @default(true)
   wholeWordMatch Boolean @default(true)
   // Smart replies: read each comment, forgive typos, answer sentences and

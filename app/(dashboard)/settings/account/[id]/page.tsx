@@ -37,6 +37,7 @@ interface AccountSetup {
   capiConnected: boolean;
   excludedPostCodes: string[];
   smartDmAnswersEnabled: boolean;
+  knowledgeUrl: string | null;
   capiAccessToken?: string;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
@@ -204,19 +205,28 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
       </Card>
 
       <Card
-        title="Answer questions in the DMs"
-        hint="When someone asks a question no campaign answers, reply from what you wrote under How you sound, and stay quiet when that doesn't cover it. Every decision is logged on the Diagnostics page."
+        title="Answer the DMs no campaign answers"
+        hint="Questions get a short answer from your docs, with the page it came from. Bugs and requests get a thank-you and go to your webhook as dm_feedback. Billing, access, refunds, privacy, legal, press, partnerships and anything angry get only: Thanks, I'm getting a person on this. They go to your webhook as dm_escalation. Spam gets nothing. Every decision is logged on the Diagnostics page."
       >
         <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-          <span className="text-sm text-foreground">answer DM questions</span>
+          <span className="text-sm text-foreground">answer DMs</span>
           <Toggle
             on={draft.smartDmAnswersEnabled}
             onToggle={() => set({ smartDmAnswersEnabled: !draft.smartDmAnswersEnabled })}
           />
         </div>
+        <input
+          value={draft.knowledgeUrl ?? ""}
+          onChange={(e) => set({ knowledgeUrl: e.target.value })}
+          placeholder="Your docs as plain text, e.g. https://example.com/llms-full.txt"
+          className={input}
+          aria-label="Docs address"
+        />
         <SaveButton
           {...saveProps("dmanswers")}
-          onClick={() => void save("dmanswers", { smartDmAnswersEnabled: draft.smartDmAnswersEnabled })}
+          onClick={() =>
+            void save("dmanswers", { smartDmAnswersEnabled: draft.smartDmAnswersEnabled, knowledgeUrl: draft.knowledgeUrl?.trim() ?? "" })
+          }
         />
       </Card>
 

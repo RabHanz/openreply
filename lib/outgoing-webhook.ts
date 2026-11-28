@@ -4,7 +4,7 @@
  * Best effort with a short timeout; a slow or broken endpoint never holds up a DM.
  */
 export type OutgoingEvent = {
-  event: "dm_sent" | "lead_captured";
+  event: "dm_sent" | "lead_captured" | "dm_feedback" | "dm_escalation";
   account: string;
   campaignId: string;
   campaignName: string;
