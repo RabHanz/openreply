@@ -34,6 +34,8 @@ import {
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
 import { isAutomationPaused } from "@/lib/contacts";
+import { decideSmartReply, type SmartDecision } from "@/lib/smart/decide";
+import { redisSmartStore } from "@/lib/smart/store";
 import {
   buildTrackedUrl,
   renderMessageWithTracking,
@@ -189,6 +191,118 @@ async function sendRevealDirectMessage(
   }
 }
 
+type SmartAutomation = {
+  id: string;
+  workspaceId: string;
+  instagramAccountId: string;
+  keywords: string[];
+  smartResourceDescription: string | null;
+  smartApprovalFirstN: number;
+  instagramAccount: {
+    instagramId: string;
+    brandVoice: string | null;
+    smartProvider: string;
+    smartDailyLimit: number;
+  };
+};
+
+/**
+ * Smart replies for one campaign and one comment. Returns the decision to act
+ * on now, or null when there is nothing to send now (ignored, waiting for
+ * approval, or already handled). Every decision is logged for the inbox.
+ */
+async function resolveSmartDecision(
+  automation: SmartAutomation,
+  comment: ProcessCommentJob
+): Promise<SmartDecision | null> {
+  const key = {
+    automationId_commentId: {
+      automationId: automation.id,
+      commentId: comment.commentId,
+    },
+  };
+  const existing = await prisma.smartReply.findUnique({ where: key });
+  if (existing) {
+    // Approved in the inbox: act on exactly what was approved.
+    if (existing.status !== "APPROVED") return null;
+    return {
+      category: existing.category as SmartDecision["category"],
+      ignore: false,
+      sendResource: existing.sendResource,
+      publicReply: existing.publicReply,
+      dmOpener: existing.dmOpener,
+      source: existing.source as SmartDecision["source"],
+      provider: (existing.provider as SmartDecision["provider"]) ?? null,
+      matchedKeyword: null,
+    };
+  }
+
+  const recent = await prisma.smartReply.findMany({
+    where: {
+      instagramAccountId: automation.instagramAccountId,
+      publicReply: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 8,
+    select: { publicReply: true },
+  });
+
+  const decision = await decideSmartReply(
+    {
+      commentText: comment.commentText,
+      commenterName: comment.commenterName,
+      keywords: automation.keywords,
+      igUserId: automation.instagramAccount.instagramId,
+      brandVoice: automation.instagramAccount.brandVoice,
+      resourceDescription: automation.smartResourceDescription,
+      recentReplies: recent.map((r) => r.publicReply as string),
+      provider: automation.instagramAccount.smartProvider,
+      dailyLimit: automation.instagramAccount.smartDailyLimit,
+    },
+    redisSmartStore
+  );
+
+  // Only words the model wrote need a human's yes; the keyword-alone and
+  // fallback paths are the campaign's own approved templates.
+  const modelWritten = decision.source === "model" || decision.source === "cache";
+  let status: "IGNORED" | "PENDING_APPROVAL" | "SENT" = decision.ignore
+    ? "IGNORED"
+    : "SENT";
+  if (!decision.ignore && modelWritten && automation.smartApprovalFirstN > 0) {
+    const approved = await prisma.smartReply.count({
+      where: { automationId: automation.id, approvedAt: { not: null } },
+    });
+    if (approved < automation.smartApprovalFirstN) status = "PENDING_APPROVAL";
+  }
+
+  await prisma.smartReply.create({
+    data: {
+      workspaceId: automation.workspaceId,
+      instagramAccountId: automation.instagramAccountId,
+      automationId: automation.id,
+      commentId: comment.commentId,
+      mediaId: comment.mediaId,
+      commenterId: comment.commenterId,
+      commenterName: comment.commenterName ?? null,
+      commentText: comment.commentText,
+      category: decision.category,
+      source: decision.source,
+      provider: decision.provider,
+      publicReply: decision.publicReply,
+      dmOpener: decision.dmOpener,
+      sendResource: decision.sendResource,
+      status,
+      note: decision.note ?? null,
+    },
+  });
+
+  return status === "SENT" ? decision : null;
+}
+
+function withOpener(opener: string | null | undefined, text: string): string {
+  return opener ? `${opener}\n\n${text}` : text;
+}
+
 async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   const {
     instagramAccountId,
@@ -245,7 +359,14 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           automation.wholeWordMatch
         );
 
-    if (!matchResult.matched) {
+    // Smart replies read every comment on the campaign's posts, not just exact
+    // keyword hits; without them, no keyword means no action, as before.
+    let smart: SmartDecision | null = null;
+    if (automation.smartRepliesEnabled && !automation.matchAnyWord) {
+      smart = await resolveSmartDecision(automation, job.data);
+      if (!smart) continue;
+      if (smart.matchedKeyword) matchResult.matchedKeyword = smart.matchedKeyword;
+    } else if (!matchResult.matched) {
       continue;
     }
 
@@ -371,12 +492,14 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           ? [automation.publicReplyMessage]
           : [];
     if (
-      automation.publicReplyEnabled &&
-      replyPool.length > 0 &&
+      ((automation.publicReplyEnabled && replyPool.length > 0) ||
+        Boolean(smart?.publicReply)) &&
       !existingLog?.publicReplySentAt
     ) {
       try {
-        const chosen = replyPool[Math.floor(Math.random() * replyPool.length)];
+        const chosen =
+          smart?.publicReply ??
+          replyPool[Math.floor(Math.random() * replyPool.length)];
         const publicReply = renderMessageWithTracking({
           message: chosen,
           commenterName,
@@ -408,6 +531,20 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // DM already sent on an earlier pass; the public reply retry above was all
     // this run needed. Don't re-send the DM.
     if (!needsDm) continue;
+
+    // A Smart reply to a question or a comment with no keyword is public only.
+    if (smart && !smart.sendResource) {
+      await prisma.dmLog.update({
+        where: {
+          automationId_commentId: { automationId: automation.id, commentId },
+        },
+        data: {
+          status: "SKIPPED_NO_MATCH",
+          errorMessage: `Smart reply (${smart.category}): public reply only, no DM`,
+        },
+      });
+      continue;
+    }
 
     // Meta allows exactly ONE private reply per comment, ever — across every
     // campaign. When several campaigns match the same comment (duplicated
@@ -554,11 +691,14 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
     try {
       if (useOpeningDm) {
-        const openingText = renderMessageWithTracking({
-          message: automation.openingDmMessage as string,
-          commenterName,
-          trackedLinks: [],
-        });
+        const openingText = withOpener(
+          smart?.dmOpener,
+          renderMessageWithTracking({
+            message: automation.openingDmMessage as string,
+            commenterName,
+            trackedLinks: [],
+          })
+        );
         await sendPrivateReplyWithButton(
           accessToken,
           automation.instagramAccount.instagramId,
@@ -586,11 +726,13 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         );
       } else if (automation.trackedLinks.length > 0) {
         // Try button template first; if Meta rejects it, fall back to inline links.
-        const bodyText =
+        const bodyText = withOpener(
+          smart?.dmOpener,
           renderMessageWithoutLink({
             message: automation.dmMessage,
             commenterName,
-          }) || "Here's your link:";
+          }) || "Here's your link:"
+        );
         const buttons = buildLinkButtons(
           automation.trackedLinks,
           automation.linkButtonLabel
@@ -635,11 +777,14 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           }
         }
       } else {
-        const dmMessage = renderMessageWithTracking({
-          message: automation.dmMessage,
-          commenterName,
-          trackedLinks: automation.trackedLinks,
-        });
+        const dmMessage = withOpener(
+          smart?.dmOpener,
+          renderMessageWithTracking({
+            message: automation.dmMessage,
+            commenterName,
+            trackedLinks: automation.trackedLinks,
+          })
+        );
         await sendPrivateReply(
           accessToken,
           automation.instagramAccount.instagramId,

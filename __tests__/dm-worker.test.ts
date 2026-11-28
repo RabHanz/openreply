@@ -16,6 +16,7 @@ const {
   mockReserveWorkspaceDMSend,
   mockReleaseWorkspaceDMReservation,
   mockIsAutomationPaused,
+  mockDecideSmartReply,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -35,6 +36,12 @@ const {
     operationalEvent: {
       create: vi.fn(),
     },
+    smartReply: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+      create: vi.fn(async () => ({})),
+    },
   },
   mockSendPrivateReply: vi.fn(),
   mockSendPrivateReplyWithLinkButton: vi.fn(),
@@ -50,6 +57,7 @@ const {
   mockReserveWorkspaceDMSend: vi.fn(),
   mockReleaseWorkspaceDMReservation: vi.fn(),
   mockIsAutomationPaused: vi.fn(async () => false),
+  mockDecideSmartReply: vi.fn(),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -102,6 +110,11 @@ vi.mock("@/lib/billing/usage", () => ({
   reserveWorkspaceDMSend: mockReserveWorkspaceDMSend,
   releaseWorkspaceDMReservation: mockReleaseWorkspaceDMReservation,
 }));
+
+vi.mock("@/lib/smart/decide", () => ({
+  decideSmartReply: mockDecideSmartReply,
+}));
+vi.mock("@/lib/smart/store", () => ({ redisSmartStore: {} }));
 
 vi.mock("@/lib/contacts", () => ({
   isAutomationPaused: mockIsAutomationPaused,
@@ -1140,5 +1153,92 @@ describe("DM Worker — automation paused for a person", () => {
     expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
     expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
     mockIsAutomationPaused.mockResolvedValue(false);
+  });
+});
+
+describe("DM Worker — Smart replies", () => {
+  const smartAutomation = {
+    ...mockAutomation,
+    smartRepliesEnabled: true,
+    smartResourceDescription: "the free guide",
+    smartApprovalFirstN: 0,
+    instagramAccount: {
+      ...mockAutomation.instagramAccount,
+      brandVoice: "warm",
+      smartProvider: "gemini",
+      smartDailyLimit: 100,
+    },
+  };
+  const decision = {
+    category: "keyword_in_sentence",
+    ignore: false,
+    sendResource: true,
+    publicReply: "Sent it your way!",
+    dmOpener: "Here you go.",
+    source: "model",
+    provider: "gemini",
+    matchedKeyword: "LINK",
+  };
+
+  beforeEach(() => {
+    mockPrisma.automation.findMany.mockResolvedValue([smartAutomation]);
+    mockPrisma.smartReply.findUnique.mockResolvedValue(null);
+    mockDecideSmartReply.mockResolvedValue(decision);
+  });
+
+  it("posts the model's reply and opens the DM with its line when no approval is needed", async () => {
+    await getProcessor()(createMockJob());
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    expect(sendCommentReply).toHaveBeenCalledWith("decrypted_token", "comment_555", "Sent it your way!");
+    expect(mockSendPrivateReply).toHaveBeenCalledWith(
+      "decrypted_token",
+      "ig_456",
+      "comment_555",
+      expect.stringMatching(/^Here you go\.\n\nHey commenter_user!/)
+    );
+    expect(mockPrisma.smartReply.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "SENT" }) })
+    );
+  });
+
+  it("holds a model-written reply for approval and sends nothing", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...smartAutomation, smartApprovalFirstN: 5 }]);
+    await getProcessor()(createMockJob());
+    expect(mockPrisma.smartReply.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PENDING_APPROVAL" }) })
+    );
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.create).not.toHaveBeenCalled();
+  });
+
+  it("ignores spam: logged, nothing sent", async () => {
+    mockDecideSmartReply.mockResolvedValue({ ...decision, category: "spam", ignore: true, sendResource: false, publicReply: null });
+    await getProcessor()(createMockJob());
+    expect(mockPrisma.smartReply.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "IGNORED" }) })
+    );
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+
+  it("acts on an approved decision without asking the model again", async () => {
+    mockPrisma.smartReply.findUnique.mockResolvedValue({ ...decision, status: "APPROVED" });
+    await getProcessor()(createMockJob());
+    expect(mockDecideSmartReply).not.toHaveBeenCalled();
+    expect(mockSendPrivateReply).toHaveBeenCalled();
+  });
+
+  it("does not act twice on a comment already decided", async () => {
+    mockPrisma.smartReply.findUnique.mockResolvedValue({ ...decision, status: "PENDING_APPROVAL" });
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+
+  it("sends only the public reply when there is no resource to send", async () => {
+    mockDecideSmartReply.mockResolvedValue({ ...decision, category: "question", sendResource: false, dmOpener: null });
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "SKIPPED_NO_MATCH" }) })
+    );
   });
 });

@@ -1,0 +1,117 @@
+import Anthropic from "@anthropic-ai/sdk";
+
+/**
+ * One short model call for Smart replies, returning the raw JSON text.
+ *
+ * Gemini Flash is the default: the instance holds a pool of keys
+ * (GEMINI_API_KEY_1..12, or a single GEMINI_API_KEY) and moves to the next key
+ * on a 429, the same arrangement as VentureOS scripts/ops/gemini-transcribe.mjs.
+ * Claude runs only when an account picks it AND this service has its own
+ * ANTHROPIC_API_KEY; otherwise it quietly stays on Gemini.
+ */
+export type SmartProvider = "gemini" | "claude";
+
+export const SMART_TIMEOUT_MS = 5_000;
+
+export class SmartModelUnavailable extends Error {}
+
+function geminiKeys(): string[] {
+  const keys: string[] = [];
+  for (let i = 1; i <= 12; i++) {
+    const v = process.env[`GEMINI_API_KEY_${i}`]?.trim();
+    if (v) keys.push(v);
+  }
+  const single = process.env.GEMINI_API_KEY?.trim();
+  if (keys.length === 0 && single) keys.push(single);
+  return keys;
+}
+
+// Rotate the starting key so one key does not take every call.
+let geminiCursor = 0;
+
+export function resolveProvider(wanted: string | null | undefined): SmartProvider {
+  return wanted === "claude" && process.env.ANTHROPIC_API_KEY ? "claude" : "gemini";
+}
+
+export function smartModelConfigured(): boolean {
+  return geminiKeys().length > 0 || Boolean(process.env.ANTHROPIC_API_KEY);
+}
+
+async function callGemini(system: string, user: string, signal: AbortSignal) {
+  const keys = geminiKeys();
+  if (keys.length === 0) throw new SmartModelUnavailable("No Gemini key configured");
+  const model = process.env.SMART_REPLY_GEMINI_MODEL || "gemini-3.6-flash";
+  const start = geminiCursor++ % keys.length;
+  for (let n = 0; n < keys.length; n++) {
+    const key = keys[(start + n) % keys.length];
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: user }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.9,
+            maxOutputTokens: 400,
+          },
+        }),
+      }
+    );
+    if (res.status === 429) continue;
+    if (!res.ok) throw new Error(`Gemini ${res.status}`);
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
+    if (!text) throw new Error("Gemini returned no text");
+    return text;
+  }
+  throw new SmartModelUnavailable("Every Gemini key is rate-limited right now");
+}
+
+async function callClaude(
+  system: string,
+  user: string,
+  schema: Record<string, unknown>,
+  signal: AbortSignal
+) {
+  const client = new Anthropic({ maxRetries: 0, timeout: SMART_TIMEOUT_MS });
+  const response = await client.messages.create(
+    {
+      model: process.env.SMART_REPLY_CLAUDE_MODEL || "claude-haiku-5-5",
+      max_tokens: 1024,
+      system,
+      output_config: { effort: "low", format: { type: "json_schema", schema } },
+      messages: [{ role: "user", content: user }],
+    },
+    { signal }
+  );
+  if (response.stop_reason === "refusal") throw new Error("Claude declined");
+  const text = response.content
+    .map((b) => (b.type === "text" ? b.text : ""))
+    .join("");
+  if (!text) throw new Error("Claude returned no text");
+  return text;
+}
+
+export async function callSmartModel(opts: {
+  provider: SmartProvider;
+  system: string;
+  user: string;
+  schema: Record<string, unknown>;
+  timeoutMs?: number;
+}): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? SMART_TIMEOUT_MS);
+  try {
+    return opts.provider === "claude"
+      ? await callClaude(opts.system, opts.user, opts.schema, controller.signal)
+      : await callGemini(opts.system, opts.user, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}

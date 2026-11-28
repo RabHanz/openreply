@@ -1,0 +1,248 @@
+import { createHash } from "crypto";
+import { z } from "zod";
+import { fuzzyKeywordMatch } from "./fuzzy";
+import {
+  callSmartModel,
+  resolveProvider,
+  type SmartProvider,
+} from "./llm";
+
+/**
+ * Smart replies: decide what to do with one comment.
+ *
+ * Rules first, no model: the keyword on its own is the normal flow, and a
+ * short comment with no keyword is left alone. The model is called only for a
+ * sentence, a question, or someone playing with the keyword, and its answer is
+ * checked here before anything is sent: no links in public, no repeats, and
+ * spam or abuse is never answered.
+ */
+export const SMART_CATEGORIES = [
+  "keyword_only",
+  "keyword_in_sentence",
+  "question",
+  "gaming",
+  "chat",
+  "spam",
+  "abusive",
+] as const;
+export type SmartCategory = (typeof SMART_CATEGORIES)[number];
+
+export interface SmartDecision {
+  category: SmartCategory;
+  /** Do nothing for this comment: no public reply, no DM. */
+  ignore: boolean;
+  /** Send the campaign's DM (the resource). */
+  sendResource: boolean;
+  /** Public comment reply to post; null means use the campaign's own replies. */
+  publicReply: string | null;
+  /** First line of the DM; null means the campaign's own text. */
+  dmOpener: string | null;
+  source: "rule" | "model" | "cache" | "fallback";
+  provider: SmartProvider | null;
+  matchedKeyword: string | null;
+  note?: string;
+}
+
+export interface SmartInput {
+  commentText: string;
+  commenterName?: string | null;
+  keywords: string[];
+  igUserId: string;
+  brandVoice?: string | null;
+  resourceDescription?: string | null;
+  recentReplies: string[];
+  provider?: string | null;
+  dailyLimit: number;
+}
+
+/** Cache and daily budget; Redis in production, a Map in tests. */
+export interface SmartStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  /** Increment and return the counter, creating it with the TTL. */
+  incr(key: string, ttlSeconds: number): Promise<number>;
+}
+
+export type ModelCall = typeof callSmartModel;
+
+const modelOutput = z.object({
+  category: z.enum(SMART_CATEGORIES),
+  publicReply: z.string().max(400).nullable().optional(),
+  dmOpener: z.string().max(400).nullable().optional(),
+});
+type ModelOutput = z.infer<typeof modelOutput>;
+
+export const MODEL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["category", "publicReply", "dmOpener"],
+  properties: {
+    category: { type: "string", enum: [...SMART_CATEGORIES] },
+    publicReply: { type: ["string", "null"] },
+    dmOpener: { type: ["string", "null"] },
+  },
+} as const;
+
+function norm(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function wordCount(text: string): number {
+  return norm(text).split(" ").filter(Boolean).length;
+}
+
+const URL_LIKE = /(https?:\/\/|www\.|\b[\w-]+\.(com|net|org|io|app|co|me|ly)\b)/i;
+
+function cleanLine(text: string | null | undefined, recent: string[]): string | null {
+  const t = text?.trim().replace(/\s+/g, " ");
+  if (!t || t.length > 300 || URL_LIKE.test(t)) return null;
+  // Never post the same words twice: a repeat falls back to the templates.
+  if (recent.some((r) => norm(r) === norm(t))) return null;
+  return t;
+}
+
+export function buildPrompt(input: SmartInput, keywordFound: boolean) {
+  const system = [
+    "You reply to Instagram comments for a brand, as a real person on its team would.",
+    "Classify the comment and write a short public reply and a short DM opener.",
+    "Categories: keyword_in_sentence (asks for the resource in a sentence), question (a real question), gaming (playing with or mocking the keyword to look clever, still wants it), chat (a normal comment), spam (bots, promo, gibberish), abusive (insults, hate).",
+    "publicReply: one or two short sentences, warm and specific to what they wrote, no hashtags, no links, at most one emoji. If the resource is being sent, say it is in their DMs in your own words. For gaming, be witty and good-natured.",
+    "dmOpener: one short friendly line that starts the DM, specific to their comment, no links.",
+    "For spam or abusive, set both to null.",
+    "Never reuse the wording of these recent replies:",
+    ...input.recentReplies.slice(0, 8).map((r) => `- ${r}`),
+    `Who we are and how we talk: ${input.brandVoice?.trim() || "friendly, direct, human."}`,
+    `What we send in the DM: ${input.resourceDescription?.trim() || "the link they asked for."}`,
+    `Keyword people comment to get it: ${input.keywords.join(", ") || "(none)"}`,
+    "Answer with JSON only: {\"category\": ..., \"publicReply\": ..., \"dmOpener\": ...}.",
+  ].join("\n");
+  const user = JSON.stringify({
+    comment: input.commentText.slice(0, 600),
+    from: input.commenterName ?? null,
+    keywordFound,
+  });
+  return { system, user };
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export async function decideSmartReply(
+  input: SmartInput,
+  store: SmartStore,
+  callModel: ModelCall = callSmartModel
+): Promise<SmartDecision> {
+  const fuzzy = fuzzyKeywordMatch(input.commentText, input.keywords);
+  const base = { matchedKeyword: fuzzy.keyword, provider: null } as const;
+
+  // The keyword on its own, spelled right or not: the normal flow, no model.
+  if (fuzzy.matched && fuzzy.alone) {
+    return {
+      ...base,
+      category: "keyword_only",
+      ignore: false,
+      sendResource: true,
+      publicReply: null,
+      dmOpener: null,
+      source: "rule",
+    };
+  }
+
+  // A couple of words with no keyword ("nice", "🔥🔥") is not worth a call.
+  if (!fuzzy.matched && wordCount(input.commentText) < 3) {
+    return {
+      ...base,
+      category: "chat",
+      ignore: true,
+      sendResource: false,
+      publicReply: null,
+      dmOpener: null,
+      source: "rule",
+    };
+  }
+
+  // Without the model: a keyword hit still gets the normal flow, the rest waits.
+  const fallback = (note: string): SmartDecision => ({
+    ...base,
+    category: fuzzy.matched ? "keyword_in_sentence" : "chat",
+    ignore: !fuzzy.matched,
+    sendResource: fuzzy.matched,
+    publicReply: null,
+    dmOpener: null,
+    source: "fallback",
+    note,
+  });
+
+  const provider = resolveProvider(input.provider);
+  const { system, user } = buildPrompt(input, fuzzy.matched);
+  const cacheKey =
+    "smart:v1:" +
+    createHash("sha256")
+      .update([provider, input.igUserId, input.keywords.join(","), input.brandVoice ?? "", input.resourceDescription ?? "", norm(input.commentText)].join("\u0000"))
+      .digest("hex");
+
+  let output: ModelOutput | null = null;
+  let source: SmartDecision["source"] = "model";
+  const cached = await store.get(cacheKey).catch(() => null);
+  if (cached) {
+    const parsed = modelOutput.safeParse(JSON.parse(cached));
+    if (parsed.success) {
+      output = parsed.data;
+      source = "cache";
+    }
+  }
+
+  if (!output) {
+    const used = await store
+      .incr(`smart:budget:${input.igUserId}:${today()}`, 2 * 86400)
+      .catch(() => Number.POSITIVE_INFINITY);
+    if (used > input.dailyLimit) return fallback("daily smart-reply budget reached");
+    try {
+      const raw = await callModel({ provider, system, user, schema: MODEL_SCHEMA });
+      const parsed = modelOutput.safeParse(JSON.parse(raw));
+      if (!parsed.success) return fallback("model answer was not valid");
+      output = parsed.data;
+      await store.set(cacheKey, JSON.stringify(output), 7 * 86400).catch(() => {});
+    } catch (error) {
+      return fallback(
+        error instanceof Error && error.name === "AbortError"
+          ? "model took longer than 5 s"
+          : `model unavailable: ${error instanceof Error ? error.message : "unknown"}`
+      );
+    }
+  }
+
+  const category = output.category;
+  if (category === "spam" || category === "abusive") {
+    return {
+      ...base,
+      provider,
+      category,
+      ignore: true,
+      sendResource: false,
+      publicReply: null,
+      dmOpener: null,
+      source,
+    };
+  }
+
+  // The resource goes to anyone who asked for it in any form, including
+  // someone gaming the keyword (the Director's rule, 17 Nov 2026).
+  const sendResource =
+    fuzzy.matched || category === "keyword_in_sentence" || category === "gaming";
+  // A cached answer was already posted once: reuse the classification only.
+  const recent = source === "cache" ? [...input.recentReplies, output.publicReply ?? ""] : input.recentReplies;
+  const publicReply = cleanLine(output.publicReply, recent);
+  return {
+    ...base,
+    provider,
+    category: category === "keyword_only" ? "keyword_in_sentence" : category,
+    // Nothing to send and nothing to say: leave it.
+    ignore: !sendResource && !publicReply,
+    sendResource,
+    publicReply,
+    dmOpener: sendResource ? cleanLine(output.dmOpener, []) : null,
+    source,
+  };
+}

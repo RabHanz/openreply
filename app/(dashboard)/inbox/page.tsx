@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
+import SmartRepliesPanel from "@/components/smart-replies-panel";
 import { readCache, writeCache } from "@/lib/client-cache";
 import type { ConversationListItem } from "@/app/api/instagram/conversations/route";
 import type { ThreadMessage } from "@/app/api/instagram/conversations/[id]/route";
@@ -50,6 +51,7 @@ export default function InboxPage() {
     return window.sessionStorage.getItem("inbox:selectedAccount") ?? "";
   });
 
+  const [view, setView] = useState<"messages" | "smart">("messages");
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [convLoading, setConvLoading] = useState(true);
   const [convError, setConvError] = useState<string | null>(null);
@@ -309,8 +311,31 @@ export default function InboxPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between gap-4">
-        <h1 className="text-lg font-semibold text-foreground">Inbox</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <h1 className="text-lg font-semibold text-foreground">Inbox</h1>
+          <div className="flex rounded-lg border border-border p-0.5 text-sm" role="tablist">
+            {(
+              [
+                ["messages", "Messages"],
+                ["smart", "Smart replies"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={view === key}
+                onClick={() => setView(key)}
+                className={`rounded-md px-3 py-1 ${
+                  view === key ? "bg-accent text-white" : "text-muted hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         {accounts.length > 1 && (
           <AccountSelect
             accounts={accounts}
@@ -321,6 +346,9 @@ export default function InboxPage() {
         )}
       </div>
 
+      {view === "smart" ? (
+        <SmartRepliesPanel accountId={selectedAccountId} />
+      ) : (
       <div className="grid h-[calc(100dvh-11rem)] grid-cols-1 overflow-hidden rounded border border-border sm:grid-cols-[300px_1fr]">
         {/* Conversation list. On mobile it takes the full pane and is hidden
             once a thread is open (ManyChat-style); on sm+ it is always shown. */}
@@ -491,6 +519,7 @@ export default function InboxPage() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

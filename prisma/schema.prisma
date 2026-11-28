@@ -133,6 +133,12 @@ model InstagramAccount {
   accessToken       String
   tokenExpiresAt    DateTime?
   webhookSubscribed Boolean  @default(false)
+  /// Smart replies: "who we are and how we talk", given to the model.
+  brandVoice        String?
+  /// "gemini" (default) or "claude"; claude only runs if the service has its own key.
+  smartProvider     String   @default("gemini")
+  /// Most model calls per day for this account; past it, replies use the templates.
+  smartDailyLimit   Int      @default(200)
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -142,6 +148,7 @@ model InstagramAccount {
   linkClicks  LinkClick[]
   followerSnapshots FollowerSnapshot[]
   contacts          Contact[]
+  smartReplies      SmartReply[]
 
   @@index([workspaceId])
 }
@@ -222,6 +229,12 @@ model Automation {
   publicReplyMessages String[] @default([])
   isActive       Boolean @default(true)
   wholeWordMatch Boolean @default(true)
+  // Smart replies: read each comment, forgive typos, answer sentences and
+  // questions in the account's voice, ignore spam and abuse.
+  smartRepliesEnabled      Boolean @default(false)
+  smartResourceDescription String?
+  // The first N model-written replies wait for a tap in the inbox; 0 sends at once.
+  smartApprovalFirstN      Int     @default(10)
   reportShareSlug    String? @unique
   reportShareEnabled Boolean @default(true)
 
@@ -241,11 +254,44 @@ model Automation {
   dmLogs           DmLog[]
   trackedLinks     TrackedLink[]
   linkClicks       LinkClick[]
+  smartReplies     SmartReply[]
 
   @@unique([workspaceId, serviceIdempotencyKey])
   @@index([workspaceId])
   @@index([instagramAccountId])
   @@index([postId])
+}
+
+/// One Smart-reply decision for one comment, kept so every reply can be
+/// audited and, while the campaign is in approval mode, approved first.
+model SmartReply {
+  id                 String           @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String
+  automationId       String
+  commentId          String
+  mediaId            String
+  commenterId        String
+  commenterName      String?
+  commentText        String
+  category           String
+  source             String
+  provider           String?
+  publicReply        String?
+  dmOpener           String?
+  sendResource       Boolean
+  status             SmartReplyStatus
+  note               String?
+  approvedAt         DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  automation       Automation       @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@unique([automationId, commentId])
+  @@index([instagramAccountId, createdAt])
+  @@index([workspaceId, status])
 }
 
 model DmLog {
@@ -397,6 +443,15 @@ enum DmStatus {
   SKIPPED_RATE_LIMIT
   SKIPPED_PLAN_LIMIT
   SKIPPED_NO_MATCH
+}
+
+enum SmartReplyStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SENT
+  IGNORED
+  FAILED
 }
 
 enum WebhookStatus {
