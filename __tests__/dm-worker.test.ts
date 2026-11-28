@@ -15,6 +15,7 @@ const {
   mockQueueAdd,
   mockReserveWorkspaceDMSend,
   mockReleaseWorkspaceDMReservation,
+  mockIsAutomationPaused,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -48,6 +49,7 @@ const {
   mockQueueAdd: vi.fn(),
   mockReserveWorkspaceDMSend: vi.fn(),
   mockReleaseWorkspaceDMReservation: vi.fn(),
+  mockIsAutomationPaused: vi.fn(async () => false),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -99,6 +101,10 @@ vi.mock("@/lib/utils/rate-limiter", () => ({
 vi.mock("@/lib/billing/usage", () => ({
   reserveWorkspaceDMSend: mockReserveWorkspaceDMSend,
   releaseWorkspaceDMReservation: mockReleaseWorkspaceDMReservation,
+}));
+
+vi.mock("@/lib/contacts", () => ({
+  isAutomationPaused: mockIsAutomationPaused,
 }));
 
 vi.mock("@/lib/ops/worker-health", () => ({
@@ -1114,5 +1120,25 @@ describe("DM Worker — DM keyword trigger", () => {
         create: expect.objectContaining({ status: "FAILED" }),
       })
     );
+  });
+});
+
+describe("DM Worker — automation paused for a person", () => {
+  it("sends nothing on a comment, a DM or a button tap from a paused person", async () => {
+    mockIsAutomationPaused.mockResolvedValue(true);
+    const processor = getProcessor();
+    await processor(createMockJob());
+    await processor(createMockPostbackJob());
+    await processor({
+      name: "process-message",
+      data: { instagramAccountId: "ig_456", messageId: "m1", messageText: "LINK", senderId: "commenter_999" },
+      id: "j",
+      attemptsMade: 0,
+    });
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockSendDirectMessage).not.toHaveBeenCalled();
+    expect(mockSendDirectMessageWithLinkButton).not.toHaveBeenCalled();
+    expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+    mockIsAutomationPaused.mockResolvedValue(false);
   });
 });

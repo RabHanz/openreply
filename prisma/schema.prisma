@@ -141,8 +141,30 @@ model InstagramAccount {
   dmLogs      DmLog[]
   linkClicks  LinkClick[]
   followerSnapshots FollowerSnapshot[]
+  contacts          Contact[]
 
   @@index([workspaceId])
+}
+
+/// One person who has interacted with an account, keyed by their
+/// Instagram-scoped id (the same id comments, DMs and button taps carry).
+/// Holds per-person automation state that Instagram itself does not keep.
+model Contact {
+  id                 String   @id @default(cuid())
+  instagramAccountId String
+  igsid              String
+  username           String?
+  /// The owner is talking to this person by hand: no campaign, follow-up or
+  /// welcome message is sent to them until it is switched back on. Stands in
+  /// for Meta's Handover Protocol, which Unified Login does not offer.
+  automationPaused   Boolean  @default(false)
+  pausedAt           DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([instagramAccountId, igsid])
 }
 
 /// Daily follower total for one account. Instagram only retains ~30 days of

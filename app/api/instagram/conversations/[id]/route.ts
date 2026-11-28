@@ -4,6 +4,8 @@ import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { getConversationMessages, MetaApiError } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { windowFromMessages, type WindowState } from "@/lib/messaging/window";
+import { prisma } from "@/lib/db/client";
+import { setAutomationPaused } from "@/lib/contacts";
 
 export interface ThreadMessage {
   id: string;
@@ -17,6 +19,8 @@ export interface ThreadResponse {
   messages: ThreadMessage[];
   /** Whether a reply can be sent now (Instagram's 24-hour rule). */
   window: WindowState;
+  /** Automations are paused for this person (the owner is replying by hand). */
+  automationPaused: boolean;
 }
 
 type RouteProps = { params: Promise<{ id: string }> };
@@ -59,7 +63,24 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
       }))
       .reverse();
 
-    const data: ThreadResponse = { messages, window: windowFromMessages(messages) };
+    const contactId = request.nextUrl.searchParams.get("contactId");
+    const contact = contactId
+      ? await prisma.contact.findUnique({
+          where: {
+            instagramAccountId_igsid: {
+              instagramAccountId: account.id,
+              igsid: contactId,
+            },
+          },
+          select: { automationPaused: true },
+        })
+      : null;
+
+    const data: ThreadResponse = {
+      messages,
+      window: windowFromMessages(messages),
+      automationPaused: contact?.automationPaused ?? false,
+    };
     return NextResponse.json({ success: true, data });
   } catch (err) {
     console.error("[Conversation Messages] Error:", err);
@@ -67,4 +88,55 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
       err instanceof MetaApiError ? err.message : "Failed to load messages";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
+}
+
+// Pause or resume automations for the person in this conversation.
+export async function PATCH(request: NextRequest) {
+  const workspaceId = await getCurrentWorkspaceId();
+  if (!workspaceId) {
+    return NextResponse.json(
+      { success: false, error: "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  let body: {
+    instagramAccountId?: string;
+    contactId?: string;
+    contactUsername?: string | null;
+    paused?: boolean;
+  };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Invalid request body" },
+      { status: 400 }
+    );
+  }
+  if (!body.contactId || typeof body.paused !== "boolean") {
+    return NextResponse.json(
+      { success: false, error: "A person and an on/off choice are required." },
+      { status: 400 }
+    );
+  }
+
+  const account = await getWorkspaceInstagramAccount(
+    workspaceId,
+    body.instagramAccountId ?? null
+  );
+  if (!account) {
+    return NextResponse.json(
+      { success: false, error: "Instagram account not connected." },
+      { status: 400 }
+    );
+  }
+
+  const result = await setAutomationPaused(
+    account.id,
+    body.contactId,
+    body.paused,
+    body.contactUsername
+  );
+  return NextResponse.json({ success: true, data: result });
 }

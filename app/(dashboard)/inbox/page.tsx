@@ -58,6 +58,9 @@ export default function InboxPage() {
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
 
+  const [paused, setPaused] = useState(false);
+  const [pauseSaving, setPauseSaving] = useState(false);
+
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -152,18 +155,20 @@ export default function InboxPage() {
     return () => window.clearInterval(timer);
   }, [selectedAccountId, loadConversations]);
 
+  const activeContactId = active?.contact.id ?? "";
   const loadMessages = useCallback(
     async (conversationId: string, silent: boolean) => {
       if (!selectedAccountId) return;
       if (!silent) setThreadLoading(true);
       try {
         const res = await fetch(
-          `/api/instagram/conversations/${conversationId}?instagramAccountId=${selectedAccountId}`,
+          `/api/instagram/conversations/${conversationId}?instagramAccountId=${selectedAccountId}&contactId=${encodeURIComponent(activeContactId)}`,
           { cache: "no-store" }
         );
         const data = await res.json();
         if (data.success) {
           setMessages(data.data.messages);
+          setPaused(Boolean(data.data.automationPaused));
           writeCache(msgCacheKey(conversationId), data.data.messages);
         }
       } catch {
@@ -172,7 +177,7 @@ export default function InboxPage() {
         if (!silent) setThreadLoading(false);
       }
     },
-    [selectedAccountId]
+    [selectedAccountId, activeContactId]
   );
 
   // Load + poll the open thread. Cached messages render instantly while a fresh
@@ -206,8 +211,31 @@ export default function InboxPage() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  async function togglePause() {
+    if (!active?.contact.id || pauseSaving) return;
+    const next = !paused;
+    setPauseSaving(true);
+    try {
+      const res = await fetch(`/api/instagram/conversations/${active.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instagramAccountId: selectedAccountId,
+          contactId: active.contact.id,
+          contactUsername: active.contact.username,
+          paused: next,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) setPaused(data.data.automationPaused);
+    } finally {
+      setPauseSaving(false);
+    }
+  }
+
   function openConversation(id: string) {
     setActiveId(id);
+    setPaused(false);
     setSendError(null);
     // Paint any cached thread synchronously so the pane never flashes empty
     // or shows the previously open conversation while the fetch runs.
@@ -367,6 +395,24 @@ export default function InboxPage() {
                 <span className="truncate">
                   @{active.contact.username ?? "unknown"}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => void togglePause()}
+                  disabled={pauseSaving}
+                  aria-pressed={paused}
+                  title={
+                    paused
+                      ? "No automatic messages go to this person until you turn them back on."
+                      : "Stop automatic messages to this person while you talk to them yourself."
+                  }
+                  className={`ml-auto shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+                    paused
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-600"
+                      : "border-border text-muted hover:text-foreground"
+                  }`}
+                >
+                  {paused ? "Automations paused · Turn on" : "Pause automations"}
+                </button>
               </div>
 
               <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">

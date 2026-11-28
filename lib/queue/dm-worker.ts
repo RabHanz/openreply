@@ -33,6 +33,7 @@ import {
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
+import { isAutomationPaused } from "@/lib/contacts";
 import {
   buildTrackedUrl,
   renderMessageWithTracking,
@@ -199,6 +200,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     originalMediaId,
   } = job.data;
   const requeueAttempt = job.data.requeueAttempt ?? 0;
+
+  // The owner is talking to this person by hand: stay out of it.
+  if (await isAutomationPaused(instagramAccountId, commenterId)) return;
 
   const automations = await prisma.automation.findMany({
     where: {
@@ -689,6 +693,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   const { instagramAccountId, userId, payload, fallback } = job.data;
 
+  if (await isAutomationPaused(instagramAccountId, userId)) return;
+
   const isFollowCheck = payload.startsWith("followcheck:");
   if (!isFollowCheck && !payload.startsWith("reveal:")) return;
   const automationId = payload.slice(
@@ -895,6 +901,8 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
   const { instagramAccountId, userId, automationId, commenterName } = job.data;
 
+  if (await isAutomationPaused(instagramAccountId, userId)) return;
+
   const automation = await prisma.automation.findFirst({
     where: { id: automationId, isActive: true },
     include: { instagramAccount: true },
@@ -945,6 +953,8 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
  */
 async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   const { instagramAccountId, messageId, messageText, senderId } = job.data;
+
+  if (await isAutomationPaused(instagramAccountId, senderId)) return;
 
   const automations = await prisma.automation.findMany({
     where: {
