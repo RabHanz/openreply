@@ -108,6 +108,8 @@ export function buildPrompt(input: SmartInput, keywordFound: boolean) {
     "Categories: keyword_in_sentence (asks for the resource in a sentence), question (a real question), gaming (playing with or mocking the keyword to look clever, still wants it), chat (a normal comment), spam (bots, promo, gibberish), abusive (insults, hate).",
     "publicReply: one or two short sentences, warm and specific to what they wrote, no hashtags, no links, at most one emoji. If the resource is being sent, say it is in their DMs in your own words. For gaming, be witty and good-natured.",
     "dmOpener: one short friendly line that starts the DM, specific to their comment, no links.",
+    "Only say something is in their DMs when keywordFound is true or the category is keyword_in_sentence or gaming. For a question or chat, answer in the reply itself.",
+    "Never state prices, features, dates or other facts that are not written under 'Who we are'. If you don't know, say so warmly and invite them to send a DM.",
     "For spam or abusive, set both to null.",
     "Never reuse the wording of these recent replies:",
     ...input.recentReplies.slice(0, 8).map((r) => `- ${r}`),
@@ -122,6 +124,13 @@ export function buildPrompt(input: SmartInput, keywordFound: boolean) {
     keywordFound,
   });
   return { system, user };
+}
+
+/** The JSON object in a model answer, tolerating code fences or stray text. */
+export function parseModelJson(raw: string): unknown {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  return JSON.parse(start >= 0 && end > start ? raw.slice(start, end + 1) : raw);
 }
 
 function today(): string {
@@ -200,7 +209,7 @@ export async function decideSmartReply(
     if (used > input.dailyLimit) return fallback("daily smart-reply budget reached");
     try {
       const raw = await callModel({ provider, system, user, schema: MODEL_SCHEMA });
-      const parsed = modelOutput.safeParse(JSON.parse(raw));
+      const parsed = modelOutput.safeParse(parseModelJson(raw));
       if (!parsed.success) return fallback("model answer was not valid");
       output = parsed.data;
       await store.set(cacheKey, JSON.stringify(output), 7 * 86400).catch(() => {});
