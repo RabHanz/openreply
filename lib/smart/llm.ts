@@ -61,12 +61,12 @@ export function resolveProvider(wanted: string | null | undefined): SmartProvide
 // The CLI takes a few seconds to start; past this, the reply waits in the queue instead.
 const BRIDGE_TIMEOUT_MS = 30_000;
 
-async function callBridge(system: string, user: string): Promise<string> {
+async function callBridge(system: string, user: string, timeoutMs = BRIDGE_TIMEOUT_MS): Promise<string> {
   const res = await fetch(`${process.env.CLAUDE_BRIDGE_URL!.replace(/\/$/, "")}/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.CLAUDE_BRIDGE_TOKEN}` },
     body: JSON.stringify({ system, user }),
-    signal: AbortSignal.timeout(BRIDGE_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`Claude bridge ${res.status}`);
   const data = (await res.json()) as { text?: string };
@@ -159,7 +159,7 @@ export async function callSmartModel(opts: {
 }): Promise<string> {
   if (opts.provider === "claude-cli") {
     try {
-      return await callBridge(opts.system, opts.user);
+      return await callBridge(opts.system, opts.user, Math.max(BRIDGE_TIMEOUT_MS, opts.timeoutMs ?? 0));
     } catch (error) {
       console.log("[smart] Claude bridge failed, trying Gemini:", error instanceof Error ? error.message : error);
     }

@@ -42,7 +42,9 @@ export function toneProblem(reply: string, used: string[], comment = ""): string
   if (/[—–]/.test(reply)) return "em dash";
   if (/great question/i.test(reply)) return "Great question";
   if (/!.*!/.test(reply)) return "stacked exclamation marks";
-  if (/\b(ai|a\.i\.|bot|chatgpt|gemini|automated|algorithm)\b/i.test(reply)) return "mentions AI";
+  // Asked about AI tools ("can I use it with Claude?"), the answer may name them; otherwise never.
+  const askedAboutAi = /\b(ai|claude|chatgpt|gpt|gemini|mcp|bot)\b/i.test(comment);
+  if (!askedAboutAi && /\b(ai|a\.i\.|bot|chatgpt|claude|gemini|automated|algorithm)\b/i.test(reply)) return "mentions AI";
   if (/\b(sign ?up|subscribe|buy|shop now|discount|deal|offer|trial|premium|upgrade|download|install|link in bio)\b/i.test(reply)) {
     return "sales line";
   }
