@@ -1,7 +1,16 @@
-import { getMetaGraphApiVersion, requireEnv } from "@/lib/env";
+import { getMetaGraphApiVersion, isUnifiedLogin, requireEnv } from "@/lib/env";
 
+// Unified Login tokens only work on graph.facebook.com; every Instagram path
+// used here (/{ig-user-id}/messages, /{media-id}/comments, ...) is the same there.
 function instagramGraphBase() {
-  return `https://graph.instagram.com/${getMetaGraphApiVersion()}`;
+  const host = isUnifiedLogin() ? "graph.facebook.com" : "graph.instagram.com";
+  return `https://${host}/${getMetaGraphApiVersion()}`;
+}
+
+// With a Unified Login token `/me` is the business's system user, not the
+// Instagram account, so account-level reads take the Instagram account id.
+function accountPath(igUserId?: string) {
+  return igUserId ?? "me";
 }
 
 function facebookGraphBase() {
@@ -548,16 +557,35 @@ export async function getConversationMessages(
   return data.messages?.data ?? [];
 }
 
-export async function getUserInfo(accessToken: string): Promise<InstagramUser> {
-  const url = new URL(`${instagramGraphBase()}/me`);
+export async function getUserInfo(
+  accessToken: string,
+  igUserId?: string
+): Promise<InstagramUser> {
+  const url = new URL(`${instagramGraphBase()}/${accountPath(igUserId)}`);
+  // user_id exists only on graph.instagram.com; on graph.facebook.com the
+  // account's own id already is the professional account id.
   url.searchParams.set(
     "fields",
-    "id,user_id,username,name,profile_picture_url,followers_count"
+    isUnifiedLogin()
+      ? "id,username,name,profile_picture_url,followers_count"
+      : "id,user_id,username,name,profile_picture_url,followers_count"
   );
   url.searchParams.set("access_token", accessToken);
 
   const response = await fetch(url.toString());
-  return handleResponse<InstagramUser>(response);
+  const user = await handleResponse<InstagramUser>(response);
+  return isUnifiedLogin() ? { ...user, user_id: user.id } : user;
+}
+
+/** Unified Login: ids of the Instagram accounts one login shared with this app. */
+export async function getAssignedInstagramAccounts(
+  accessToken: string
+): Promise<string[]> {
+  const url = new URL(`${facebookGraphBase()}/me/assigned_instagram_accounts`);
+  url.searchParams.set("access_token", accessToken);
+  const response = await fetch(url.toString());
+  const data = await handleResponse<{ data?: Array<{ id: string }> }>(response);
+  return (data.data ?? []).map((a) => String(a.id));
 }
 
 const MEDIA_FIELDS =
@@ -568,9 +596,10 @@ const MEDIA_PAGE_SIZE = 100;
 
 export async function getUserMedia(
   accessToken: string,
-  limit = 25
+  limit = 25,
+  igUserId?: string
 ): Promise<InstagramMedia[]> {
-  const url = new URL(`${instagramGraphBase()}/me/media`);
+  const url = new URL(`${instagramGraphBase()}/${accountPath(igUserId)}/media`);
   url.searchParams.set("fields", MEDIA_FIELDS);
   url.searchParams.set("limit", limit.toString());
   url.searchParams.set("access_token", accessToken);
@@ -588,11 +617,12 @@ export async function getUserMedia(
  */
 export async function getAllUserMedia(
   accessToken: string,
-  max = 500
+  max = 500,
+  igUserId?: string
 ): Promise<InstagramMedia[]> {
   const results: InstagramMedia[] = [];
 
-  const first = new URL(`${instagramGraphBase()}/me/media`);
+  const first = new URL(`${instagramGraphBase()}/${accountPath(igUserId)}/media`);
   first.searchParams.set("fields", MEDIA_FIELDS);
   first.searchParams.set("limit", String(Math.min(MEDIA_PAGE_SIZE, max)));
   first.searchParams.set("access_token", accessToken);
@@ -748,19 +778,14 @@ export async function subscribeInstagramAccountToWebhooks(
   instagramAccountId: string,
   accessToken: string
 ): Promise<{ success: boolean }> {
-  const response = await fetch(
-    `${instagramGraphBase()}/${instagramAccountId}/subscribed_apps`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        subscribed_fields: ["comments", "messages"],
-      }),
-    }
-  );
+  // subscribed_fields as a query parameter: both hosts accept it, and it is
+  // the only form the Unified Login docs show.
+  const url = new URL(`${instagramGraphBase()}/${instagramAccountId}/subscribed_apps`);
+  url.searchParams.set("subscribed_fields", "comments,messages");
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
 
   return handleResponse(response);
 }

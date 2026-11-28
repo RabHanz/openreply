@@ -29,6 +29,12 @@ const MESSAGES: Record<string, { tone: Tone; title: string; detail: string }> = 
     detail:
       "Only workspace owners and admins can connect an Instagram account.",
   },
+  no_accounts: {
+    tone: "warning",
+    title: "No Instagram account was shared",
+    detail:
+      "Meta finished the login but no Instagram account was ticked. Press Connect Instagram again and tick the account, which must be a Creator or Business account.",
+  },
   already_connected: {
     tone: "warning",
     title: "Account already connected",

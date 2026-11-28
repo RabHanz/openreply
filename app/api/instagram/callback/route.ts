@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
-import { getBaseUrl } from "@/lib/env";
+import { getBaseUrl, isUnifiedLogin } from "@/lib/env";
 import { canConnectInstagramAccount } from "@/lib/instagram-accounts";
-import { getLongLivedToken, getUserInfo, subscribeInstagramAccountToWebhooks } from "@/lib/meta/client";
+import {
+  getAssignedInstagramAccounts,
+  getLongLivedToken,
+  getUserInfo,
+  subscribeInstagramAccountToWebhooks,
+} from "@/lib/meta/client";
 import {
   encryptToken,
   exchangeCodeForToken,
@@ -47,6 +52,19 @@ export async function GET(request: NextRequest) {
       code,
       redirectUri
     );
+
+    if (isUnifiedLogin()) {
+      const connected = await connectUnifiedLogin(
+        state.workspaceId,
+        shortLivedToken
+      );
+      return NextResponse.redirect(
+        connected.length > 0
+          ? `${baseUrl}/dashboard?connected=true&accounts=${connected.length}`
+          : `${baseUrl}/settings?instagram=no_accounts`
+      );
+    }
+
     const { accessToken: longLivedToken, expiresIn } =
       await getLongLivedToken(shortLivedToken);
     const userInfo = await getUserInfo(longLivedToken);
@@ -129,4 +147,49 @@ export async function GET(request: NextRequest) {
       )}`
     );
   }
+}
+
+/**
+ * Unified Login: one Business Integration System User token covers every
+ * Instagram account the person ticked during login, so each becomes its own
+ * InstagramAccount row sharing that token. The token's expiry is set by the
+ * configuration ("never" for ours), so tokenExpiresAt stays null and the
+ * refresh cron leaves it alone. Adding another account later is just logging
+ * in again with it ticked; rows already here are updated in place.
+ */
+async function connectUnifiedLogin(workspaceId: string, token: string) {
+  const ids = await getAssignedInstagramAccounts(token);
+  const encryptedToken = encryptToken(token);
+  const connected: string[] = [];
+
+  for (const instagramId of ids) {
+    const connection = await canConnectInstagramAccount({ workspaceId, instagramId });
+    if (!connection.allowed) continue; // owned by another workspace: leave it there
+
+    const info = await getUserInfo(token, instagramId);
+    let webhookSubscribed = false;
+    try {
+      const subscription = await subscribeInstagramAccountToWebhooks(instagramId, token);
+      webhookSubscribed = Boolean(subscription.success);
+    } catch (subscriptionError) {
+      console.warn("[Instagram Callback] Webhook subscription failed:", subscriptionError);
+    }
+
+    const data = {
+      workspaceId,
+      username: info.username,
+      name: info.name,
+      accessToken: encryptedToken,
+      tokenExpiresAt: null,
+      webhookSubscribed,
+    };
+    await prisma.instagramAccount.upsert({
+      where: { instagramId },
+      create: { ...data, instagramId },
+      update: data,
+    });
+    connected.push(instagramId);
+  }
+
+  return connected;
 }

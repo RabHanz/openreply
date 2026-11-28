@@ -5,7 +5,12 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "crypto";
-import { getEncryptionKeyHex, requireEnv } from "@/lib/env";
+import {
+  getEncryptionKeyHex,
+  getMetaConfigId,
+  getMetaGraphApiVersion,
+  requireEnv,
+} from "@/lib/env";
 
 // Instagram API with Instagram Login authorizes on www.instagram.com. The old
 // api.instagram.com/oauth/authorize host belonged to the retired Basic Display
@@ -75,6 +80,21 @@ export function verifyOAuthState(state: string | null): OAuthStatePayload | null
 }
 
 export function getAuthorizationUrl(redirectUri: string, state: string): string {
+  const configId = getMetaConfigId();
+  if (configId) {
+    // Unified Login: the configuration carries the permissions and assets, so
+    // there is no scope. The person may log in with Instagram or Facebook.
+    const unified = new URLSearchParams({
+      client_id: requireEnv("INSTAGRAM_APP_ID"),
+      config_id: configId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      override_default_response_type: "true",
+      state,
+    });
+    return `https://www.facebook.com/${getMetaGraphApiVersion()}/dialog/oauth?${unified.toString()}`;
+  }
+
   const params = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     redirect_uri: redirectUri,
@@ -91,6 +111,28 @@ export async function exchangeCodeForToken(
   code: string,
   redirectUri: string
 ): Promise<{ accessToken: string; userId: string }> {
+  if (getMetaConfigId()) {
+    // Unified Login: a server-side GET on graph.facebook.com with the Meta app
+    // id and secret returns a Business Integration System User token. Its
+    // Instagram accounts come from /me/assigned_instagram_accounts, so there
+    // is no user id here.
+    const url = new URL(
+      `https://graph.facebook.com/${getMetaGraphApiVersion()}/oauth/access_token`
+    );
+    url.searchParams.set("client_id", requireEnv("INSTAGRAM_APP_ID"));
+    url.searchParams.set("client_secret", requireEnv("INSTAGRAM_APP_SECRET"));
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("code", code);
+    const res = await fetch(url.toString());
+    const json = await res.json();
+    if (!res.ok || !json.access_token) {
+      throw new Error(
+        `Token exchange failed: ${json.error?.message || JSON.stringify(json)}`
+      );
+    }
+    return { accessToken: json.access_token, userId: "" };
+  }
+
   const body = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     client_secret: requireEnv("INSTAGRAM_APP_SECRET"),

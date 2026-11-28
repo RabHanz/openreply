@@ -46,6 +46,25 @@ export function getMissingInstagramOAuthEnv(): string[] {
   });
 }
 
+/**
+ * Instagram API with Unified Login (Facebook Login for Business). Meta no
+ * longer offers "API setup with Instagram login" to newly created apps, so a
+ * new app has to use this. Setting META_CONFIG_ID (the configuration id from
+ * App Dashboard > API setup with Unified login) switches the instance to it:
+ * login on facebook.com with that configuration, one Business Integration
+ * System User token per login covering every Instagram account the person
+ * shares, and every call on graph.facebook.com/{ig-user-id}. In this mode
+ * INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET hold the Meta app id and secret.
+ * Unset, the original Instagram Login path runs unchanged.
+ */
+export function getMetaConfigId(): string | null {
+  return process.env.META_CONFIG_ID || null;
+}
+
+export function isUnifiedLogin(): boolean {
+  return getMetaConfigId() !== null;
+}
+
 export function getMetaGraphApiVersion(): string {
   return process.env.META_GRAPH_API_VERSION ?? "v25.0";
 }

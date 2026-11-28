@@ -190,7 +190,7 @@ export default function SettingsPage() {
                     Token expires{" "}
                     {account.tokenExpiresAt
                       ? new Date(account.tokenExpiresAt).toLocaleDateString()
-                      : "not available"}{" "}
+                      : "never (business login)"}{" "}
                     · {account.webhookSubscribed ? "Webhook ready" : "Webhook pending"}
                   </p>
                 </div>
@@ -215,6 +215,34 @@ export default function SettingsPage() {
           >
             {accounts.length > 0 ? "Connect another account" : "Connect Instagram"}
           </a>
+        </div>
+
+        <div className="mt-4 rounded border border-border bg-surface/70 p-4 text-sm text-muted">
+          <p className="font-semibold text-foreground">Before you connect</p>
+          <ol className="mt-2 list-decimal space-y-2 pl-5">
+            <li>
+              The Instagram account has to be a Creator or Business account. To switch, takes
+              about 30 seconds: in the Instagram app open your profile, then Menu, Settings and
+              activity, Account type and tools, Switch to professional account, and pick Creator.
+            </li>
+            <li>You do not need a Facebook Page. You can log in with Instagram or with Facebook.</li>
+            <li>
+              When Meta asks, pick the business and tick every Instagram account you want here.
+              Each one shows up as its own account. To add another one later, press the button
+              again and tick it too.
+            </li>
+            <li>
+              If you log in with Instagram, say yes to &ldquo;Allow access to messages&rdquo;, or
+              replies cannot be sent. If you log in with Facebook, turn it on in the Instagram
+              app: Settings and activity, Messages and story replies, Message controls, Connected
+              tools.
+            </li>
+            <li>
+              While this app is not reviewed by Meta, only Instagram accounts the owner has invited
+              as testers can connect. If yours is refused, ask the owner to send you a tester
+              invite, then accept it on instagram.com: Settings, Apps and websites, Tester invites.
+            </li>
+          </ol>
         </div>
       </section>
 
