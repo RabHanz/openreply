@@ -33,6 +33,9 @@ interface AccountSetup {
   persistentMenu: MenuItem[];
   outgoingWebhookUrl: string | null;
   defaultReplyMessage: string | null;
+  capiDatasetId: string | null;
+  capiConnected: boolean;
+  capiAccessToken?: string;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
   leadEmailColor: string | null;
@@ -345,6 +348,36 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
         <SaveButton
           {...saveProps("webhook")}
           onClick={() => void save("webhook", { outgoingWebhookUrl: draft.outgoingWebhookUrl?.trim() ?? "" })}
+        />
+      </Card>
+
+      <Card
+        title="Conversions API"
+        hint="Each email, phone or answer someone sends becomes a LeadSubmitted event in your Meta dataset, and POST /api/service/purchase sends a Purchase. Ads Manager can then see which conversations turned into leads and sales."
+      >
+        <input
+          value={draft.capiDatasetId ?? ""}
+          onChange={(e) => set({ capiDatasetId: e.target.value.replace(/\D/g, "") })}
+          placeholder="Dataset (pixel) id from Events Manager"
+          className={input}
+          aria-label="Dataset id"
+        />
+        <input
+          type="password"
+          value={draft.capiAccessToken ?? ""}
+          onChange={(e) => set({ capiAccessToken: e.target.value })}
+          placeholder={data.capiConnected ? "Token saved. Paste a new one to replace it" : "Conversions API access token"}
+          className={input}
+          aria-label="Conversions API token"
+        />
+        <SaveButton
+          {...saveProps("capi")}
+          onClick={() =>
+            void save("capi", {
+              capiDatasetId: draft.capiDatasetId?.trim() ?? "",
+              ...(draft.capiAccessToken?.trim() ? { capiAccessToken: draft.capiAccessToken.trim() } : {}),
+            })
+          }
         />
       </Card>
 

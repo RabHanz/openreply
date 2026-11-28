@@ -12,6 +12,8 @@ import type { Attachment } from "@/lib/media";
 
 interface BroadcastRow {
   id: string;
+  status: string;
+  scheduledAt: string | null;
   createdAt: string;
   message: string;
   tag: string | null;
@@ -38,6 +40,7 @@ export default function BroadcastsPage() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [when, setWhen] = useState("");
 
   useEffect(() => {
     fetch("/api/instagram/accounts")
@@ -62,19 +65,33 @@ export default function BroadcastsPage() {
   const reach = tag ? data?.tags.find((t) => t.tag === tag)?.reachable ?? 0 : data?.reachable ?? 0;
 
   async function send() {
-    if (!message.trim() || reach === 0) return;
-    if (!window.confirm(`Send this to ${reach} ${reach === 1 ? "person" : "people"} now?`)) return;
+    if (!message.trim() || (reach === 0 && !when)) return;
+    const ask = when
+      ? `Schedule this for ${new Date(when).toLocaleString()}? It goes to whoever is still inside the 24-hour window then.`
+      : `Send this to ${reach} ${reach === 1 ? "person" : "people"} now?`;
+    if (!window.confirm(ask)) return;
     setBusy(true);
     setNote(null);
     const res = await fetch("/api/broadcasts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instagramAccountId: accountId, message, tag: tag || null, attachments }),
+      body: JSON.stringify({
+        instagramAccountId: accountId,
+        message,
+        tag: tag || null,
+        attachments,
+        scheduledAt: when ? new Date(when).toISOString() : null,
+      }),
     });
     const p = await res.json().catch(() => null);
     setBusy(false);
     if (!p?.success) return setNote(p?.error ?? "Not sent");
-    setNote(`Sent to ${p.data.sentCount}. ${p.data.failedCount ? `${p.data.failedCount} failed. ` : ""}`);
+    setNote(
+      p.data.status === "scheduled"
+        ? `Scheduled for ${new Date(p.data.scheduledAt).toLocaleString()}.`
+        : `Sent to ${p.data.sentCount}. ${p.data.failedCount ? `${p.data.failedCount} failed. ` : ""}`
+    );
+    setWhen("");
     setMessage("");
     setAttachments([]);
     load();
@@ -130,14 +147,30 @@ export default function BroadcastsPage() {
           aria-label="Message"
         />
         <AttachmentPicker value={attachments} onChange={setAttachments} />
+        <label className="block text-xs text-muted">
+          Send later (optional)
+          <input
+            type="datetime-local"
+            value={when}
+            onChange={(e) => setWhen(e.target.value)}
+            className={`${input} mt-1`}
+            aria-label="Send at"
+          />
+          {when && (
+            <span className="mt-1 block">
+              At that time it goes only to people who wrote to you in the 24 hours before it, not to
+              the {reach} in the window now.
+            </span>
+          )}
+        </label>
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => void send()}
-            disabled={busy || !message.trim() || reach === 0}
+            disabled={busy || !message.trim() || (reach === 0 && !when)}
             className="rounded bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            {busy ? "Sending…" : `Send to ${reach}`}
+            {busy ? "Sending…" : when ? "Schedule" : `Send to ${reach}`}
           </button>
           {note && <span className="text-xs text-muted">{note}</span>}
         </div>
@@ -161,7 +194,11 @@ export default function BroadcastsPage() {
             <tbody>
               {data.broadcasts.map((b) => (
                 <tr key={b.id} className="border-b border-border last:border-0">
-                  <td className="whitespace-nowrap px-3 py-2 text-muted">{new Date(b.createdAt).toLocaleString()}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-muted">
+                    {b.status === "scheduled" && b.scheduledAt
+                      ? `Scheduled ${new Date(b.scheduledAt).toLocaleString()}`
+                      : new Date(b.createdAt).toLocaleString()}
+                  </td>
                   <td className="max-w-xs truncate px-3 py-2">{b.message}</td>
                   <td className="px-3 py-2">{b.sentCount}{b.failedCount ? ` (${b.failedCount} failed)` : ""}</td>
                   <td className="px-3 py-2 text-muted">{b.skippedCount}</td>

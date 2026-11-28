@@ -3,8 +3,7 @@ import { z } from "zod";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
-import { sendAttachment, sendDirectMessage } from "@/lib/meta/client";
-import { decryptToken } from "@/lib/meta/oauth";
+import { sendBroadcast } from "@/lib/broadcast-send";
 import { attachmentListSchema } from "@/lib/media";
 import { splitAudience } from "@/lib/broadcast";
 
@@ -16,6 +15,7 @@ const bodySchema = z.object({
   message: z.string().trim().min(1).max(1000),
   tag: z.string().trim().max(50).optional().nullable(),
   attachments: attachmentListSchema.optional().default([]),
+  scheduledAt: z.string().datetime({ offset: true }).optional().nullable(),
 });
 
 async function contactsOf(instagramAccountId: string) {
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
   });
 }
 
-/** Send now to everyone in the window (optionally with one tag). */
+/** Send now, or at scheduledAt, to everyone in the window then (optionally with one tag). */
 export async function POST(request: NextRequest) {
   const workspaceId = await getCurrentWorkspaceId();
   if (!workspaceId) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
@@ -62,40 +62,27 @@ export async function POST(request: NextRequest) {
   }
   const owned = await getWorkspaceInstagramAccount(workspaceId, parsed.data.instagramAccountId);
   if (!owned) return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
-  const account = await prisma.instagramAccount.findUnique({
-    where: { id: owned.id },
-    select: { id: true, instagramId: true, accessToken: true },
-  });
-  if (!account) return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
-
-  const tag = parsed.data.tag?.toLowerCase() || null;
-  const { send, skipped } = splitAudience(await contactsOf(account.id), tag);
-  const token = decryptToken(account.accessToken);
-  let sentCount = 0;
-  let failedCount = 0;
-  // shortcut: sends inline, capped at BROADCAST_MAX people; move to the queue if audiences grow past that.
-  for (const contact of send) {
-    try {
-      await sendDirectMessage(token, account.instagramId, contact.igsid, parsed.data.message);
-      for (const file of parsed.data.attachments) {
-        await sendAttachment(token, account.instagramId, contact.igsid, file).catch(() => undefined);
-      }
-      sentCount += 1;
-    } catch {
-      failedCount += 1;
-    }
+  const scheduledAt = parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null;
+  if (scheduledAt && scheduledAt.getTime() < Date.now() - 60_000) {
+    return NextResponse.json({ success: false, error: "Pick a time in the future" }, { status: 400 });
   }
   const broadcast = await prisma.broadcast.create({
     data: {
       workspaceId,
-      instagramAccountId: account.id,
+      instagramAccountId: owned.id,
       message: parsed.data.message,
       attachments: parsed.data.attachments,
-      tag,
-      sentCount,
-      failedCount,
-      skippedCount: skipped,
+      tag: parsed.data.tag?.toLowerCase() || null,
+      scheduledAt,
+      status: "scheduled",
     },
   });
-  return NextResponse.json({ success: true, data: broadcast }, { status: 201 });
+  if (scheduledAt && scheduledAt.getTime() > Date.now()) {
+    return NextResponse.json({ success: true, data: broadcast }, { status: 201 });
+  }
+  const result = await sendBroadcast(broadcast.id);
+  return NextResponse.json(
+    { success: true, data: { ...broadcast, status: "sent", sentCount: result?.sent ?? 0, failedCount: result?.failed ?? 0, skippedCount: result?.skipped ?? 0 } },
+    { status: 201 }
+  );
 }

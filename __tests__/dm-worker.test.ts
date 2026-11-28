@@ -156,6 +156,7 @@ vi.mock("@/lib/contacts", () => ({
   setAwaitingLead: mockSetAwaitingLead,
   tagContact: mockTagContact,
 }));
+vi.mock("@/lib/integrations", () => ({ pushLead: vi.fn(async () => {}) }));
 vi.mock("@/lib/email/lead-resource", () => ({ sendLeadEmail: mockSendLeadEmail }));
 
 vi.mock("@/lib/ops/worker-health", () => ({

@@ -105,6 +105,30 @@ export async function setAwaitingLead(
 }
 
 /** Pause or resume automations for one person on one account (by row id). */
+/**
+ * Give this person's conversation to a workspace member (null: nobody).
+ * Returns null when the user is not a member of the workspace.
+ */
+export async function assignContact(
+  workspaceId: string,
+  instagramAccountRowId: string,
+  igsid: string,
+  userId: string | null,
+  username?: string | null
+): Promise<{ assignedToUserId: string | null } | null> {
+  if (userId) {
+    const member = await prisma.workspaceMember.findFirst({ where: { workspaceId, userId }, select: { id: true } });
+    if (!member) return null;
+  }
+  const where = { instagramAccountId_igsid: { instagramAccountId: instagramAccountRowId, igsid } };
+  return prisma.contact.upsert({
+    where,
+    create: { instagramAccountId: instagramAccountRowId, igsid, username: username ?? null, assignedToUserId: userId },
+    update: { assignedToUserId: userId },
+    select: { assignedToUserId: true },
+  });
+}
+
 export async function setAutomationPaused(
   instagramAccountRowId: string,
   igsid: string,

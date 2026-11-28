@@ -291,6 +291,27 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
     };
   }, [selectedAccountId, mode, campaignId]);
 
+  const [description, setDescription] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  async function draftFromDescription() {
+    setDrafting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/automations/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description }),
+      });
+      const p = await res.json();
+      if (p.success) prefillFromRow(p.data);
+      else setError(p.error ?? "No draft");
+    } catch {
+      setError("No draft");
+    } finally {
+      setDrafting(false);
+    }
+  }
+
   // Prefill the editable fields from one queued import row. The reel is left
   // unset so the user picks it per row.
   function prefillFromRow(row: ImportRow) {
@@ -609,6 +630,34 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         {error && (
           <div className="rounded border border-error/20 bg-error/10 p-3 text-sm text-error">
             {error}
+          </div>
+        )}
+
+        {mode === "new" && (
+          <div className="space-y-2 rounded-lg border border-dashed border-border p-3" data-testid="campaign-assistant">
+            <label className="text-sm font-semibold text-foreground" htmlFor="describe">
+              Describe it and we&apos;ll draft it
+            </label>
+            <textarea
+              id="describe"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="People who comment FRIDGE on my reel get the printable fridge sheet: https://example.com/sheet"
+              rows={2}
+              maxLength={2000}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
+            />
+            <button
+              type="button"
+              disabled={drafting || description.trim().length < 10}
+              onClick={() => void draftFromDescription()}
+              className="rounded border border-border px-3 py-1.5 text-sm text-foreground hover:bg-surface disabled:opacity-50"
+            >
+              {drafting ? "Drafting…" : "Draft the campaign"}
+            </button>
+            <p className="text-xs text-muted">
+              It fills in the fields below. Check them and pick the post; nothing goes live until you tap Go Live.
+            </p>
           </div>
         )}
 

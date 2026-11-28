@@ -5,7 +5,7 @@ import { getConversationMessages, MetaApiError } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { windowFromMessages, type WindowState } from "@/lib/messaging/window";
 import { prisma } from "@/lib/db/client";
-import { setAutomationPaused } from "@/lib/contacts";
+import { assignContact, setAutomationPaused } from "@/lib/contacts";
 
 export interface ThreadMessage {
   id: string;
@@ -21,6 +21,7 @@ export interface ThreadResponse {
   window: WindowState;
   /** Automations are paused for this person (the owner is replying by hand). */
   automationPaused: boolean;
+  assignedToUserId: string | null;
 }
 
 type RouteProps = { params: Promise<{ id: string }> };
@@ -72,7 +73,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
               igsid: contactId,
             },
           },
-          select: { automationPaused: true },
+          select: { automationPaused: true, assignedToUserId: true },
         })
       : null;
 
@@ -80,6 +81,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
       messages,
       window: windowFromMessages(messages),
       automationPaused: contact?.automationPaused ?? false,
+      assignedToUserId: contact?.assignedToUserId ?? null,
     };
     return NextResponse.json({ success: true, data });
   } catch (err) {
@@ -105,6 +107,7 @@ export async function PATCH(request: NextRequest) {
     contactId?: string;
     contactUsername?: string | null;
     paused?: boolean;
+    assignedToUserId?: string | null;
   };
   try {
     body = await request.json();
@@ -114,7 +117,8 @@ export async function PATCH(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (!body.contactId || typeof body.paused !== "boolean") {
+  const assigning = body.assignedToUserId !== undefined;
+  if (!body.contactId || (typeof body.paused !== "boolean" && !assigning)) {
     return NextResponse.json(
       { success: false, error: "A person and an on/off choice are required." },
       { status: 400 }
@@ -132,10 +136,24 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  if (assigning) {
+    const assigned = await assignContact(
+      workspaceId,
+      account.id,
+      body.contactId,
+      body.assignedToUserId ?? null,
+      body.contactUsername
+    );
+    if (!assigned) {
+      return NextResponse.json({ success: false, error: "That person is not in this workspace." }, { status: 400 });
+    }
+    return NextResponse.json({ success: true, data: assigned });
+  }
+
   const result = await setAutomationPaused(
     account.id,
     body.contactId,
-    body.paused,
+    body.paused as boolean,
     body.contactUsername
   );
   return NextResponse.json({ success: true, data: result });

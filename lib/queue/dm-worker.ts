@@ -32,6 +32,8 @@ import {
   type LinkButton,
 } from "@/lib/meta/client";
 import { emitEvent } from "@/lib/outgoing-webhook";
+import { prepareForContact } from "@/lib/flow-steps";
+import { pushLead } from "@/lib/integrations";
 import { attachmentsOf } from "@/lib/media";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
@@ -477,6 +479,16 @@ async function handleLeadAnswer(
     });
     leadId = lead.id;
     await tagContact(automation.instagramAccountId, senderId, automation.addTags ?? [], { [kind]: value }).catch(() => undefined);
+    await pushLead({
+      workspaceId: automation.workspaceId,
+      instagramAccountRowId: automation.instagramAccountId,
+      instagramUserId: automation.instagramAccount.instagramId,
+      igsid: senderId,
+      username: commenterName,
+      kind,
+      value,
+      campaignName: automation.name,
+    });
     await emitEvent(automation.instagramAccount.outgoingWebhookUrl, {
       event: "lead_captured",
       account: automation.instagramAccount.username,
@@ -553,8 +565,8 @@ async function handleQuickReply(
       include: FLOW_INCLUDE,
     });
     if (next) {
-      const { automation: picked } = pickVariant(next);
-      await deliverOrAskForLead(accessToken, picked, senderId, null, "quick reply chain");
+      const picked = await prepareForContact(pickVariant(next).automation, senderId);
+      if (picked) await deliverOrAskForLead(accessToken, picked, senderId, null, "quick reply chain");
       await afterSent(next, senderId, null, { trigger: "quick_reply", from: automation.id });
     }
   }
@@ -725,26 +737,30 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   });
 
   for (const campaign of automations) {
-    const { automation, variant } = pickVariant(campaign);
+    const { automation: picked, variant } = pickVariant(campaign);
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
-    const matchResult = automation.matchAnyWord
+    const matchResult = picked.matchAnyWord
       ? { matched: true, matchedKeyword: null }
       : matchKeywords(
           commentText,
-          automation.keywords,
-          automation.wholeWordMatch
+          picked.keywords,
+          picked.wholeWordMatch
         );
 
     // Smart replies read every comment on the campaign's posts, not just exact
     // keyword hits; without them, no keyword means no action, as before.
     let smart: SmartDecision | null = null;
-    if (automation.smartRepliesEnabled && !automation.matchAnyWord) {
-      smart = await resolveSmartDecision(automation, job.data);
+    if (picked.smartRepliesEnabled && !picked.matchAnyWord) {
+      smart = await resolveSmartDecision(picked, job.data);
       if (!smart) continue;
       if (smart.matchedKeyword) matchResult.matchedKeyword = smart.matchedKeyword;
     } else if (!matchResult.matched) {
       continue;
     }
+
+    // Condition, HTTP step and {field.x}/{bot.x} for this person.
+    const automation = await prepareForContact(picked, commenterId);
+    if (!automation) continue;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -1464,8 +1480,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // The opening DM was a private reply, which carries text only; its files
     // go now that the tap has opened the conversation.
     await sendFiles(accessToken, instagramAccountId, userId, automation.openingDmAttachments, "opening DM");
-    const { automation: picked, variant } = pickVariant(automation);
-    await deliverOrAskForLead(accessToken, picked, userId, commenterName, "postback");
+    const { automation: version, variant } = pickVariant(automation);
+    const picked = await prepareForContact(version, userId);
+    if (picked) await deliverOrAskForLead(accessToken, picked, userId, commenterName, "postback");
     await afterSent(automation, userId, commenterName, { trigger: "button_tap", variant });
     await prisma.dmLog.upsert({
       where: {
@@ -1745,19 +1762,22 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   let answered = false;
 
   for (const campaign of automations) {
-    const { automation, variant } = pickVariant(campaign);
+    const { automation: picked, variant } = pickVariant(campaign);
     // A story mention, a ref link or an ad has no words to match: it is the trigger.
     const matchResult =
-      automation.matchAnyWord || kind === "story_mention" || kind === "referral" || kind === "ad"
+      picked.matchAnyWord || kind === "story_mention" || kind === "referral" || kind === "ad"
         ? { matched: true, matchedKeyword: null }
         : matchKeywords(
             messageText,
-            automation.keywords,
-            automation.wholeWordMatch
+            picked.keywords,
+            picked.wholeWordMatch
           );
 
     if (!matchResult.matched) continue;
     answered = true;
+
+    const automation = await prepareForContact(picked, senderId);
+    if (!automation) continue;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {

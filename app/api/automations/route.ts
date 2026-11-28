@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@/app/generated/prisma/client";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { calculateCtr, normalizeTopKeywords } from "@/lib/tracking/analytics";
@@ -40,6 +41,13 @@ const parityFields = {
   removeTags: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
   dmMessageVariants: z.array(z.string().max(1000)).max(4).optional(),
   dmCards: z.array(card).max(10).optional(),
+  condition: z
+    .object({ type: z.enum(["tag", "field"]), key: z.string().trim().min(1).max(50), value: z.string().trim().max(200).optional() })
+    .nullable()
+    .optional(),
+  conditionElseMessage: z.string().max(1000).nullable().optional(),
+  httpStepUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
+  httpStepField: z.string().trim().regex(/^[\w-]{0,40}$/).nullable().optional(),
 };
 const quickReply = z.object({
   title: z.string().trim().min(1).max(20),
@@ -545,6 +553,10 @@ export async function POST(request: NextRequest) {
       removeTags: (parsed.data.removeTags ?? []).map((t) => t.toLowerCase()),
       dmMessageVariants: (parsed.data.dmMessageVariants ?? []).map((v) => v.trim()).filter(Boolean),
       dmCards: parsed.data.dmCards ?? [],
+      ...(parsed.data.condition ? { condition: parsed.data.condition } : {}),
+      conditionElseMessage: parsed.data.conditionElseMessage?.trim() || null,
+      httpStepUrl: parsed.data.httpStepUrl || null,
+      httpStepField: parsed.data.httpStepField || null,
       workspaceId,
       instagramAccountId: instagramAccount.id,
       reportShareSlug: generateReportShareSlug(),
@@ -660,6 +672,7 @@ export async function PATCH(request: NextRequest) {
   }
   // Keep the public-reply variations list and the legacy single field in sync.
   if (automationData.refKey === "") automationData.refKey = null;
+  if (automationData.httpStepUrl === "") automationData.httpStepUrl = null;
   if (automationData.addTags) automationData.addTags = automationData.addTags.map((t) => t.toLowerCase());
   if (automationData.removeTags) automationData.removeTags = automationData.removeTags.map((t) => t.toLowerCase());
   if (automationData.dmMessageVariants) {
@@ -679,7 +692,11 @@ export async function PATCH(request: NextRequest) {
 
   const updated = await prisma.automation.update({
     where: { id: automationId },
-    data: automationData,
+    data: {
+      ...automationData,
+      // Json columns take Prisma.DbNull, not null, to clear.
+      ...(automationData.condition === null ? { condition: Prisma.DbNull } : {}),
+    } as Prisma.AutomationUncheckedUpdateInput,
   });
 
   // Update, create, or clear the campaign's primary tracked link when a

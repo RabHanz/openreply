@@ -62,6 +62,22 @@ export default function InboxPage() {
 
   const [paused, setPaused] = useState(false);
   const [pauseSaving, setPauseSaving] = useState(false);
+  const [assignee, setAssignee] = useState<string>("");
+  const [members, setMembers] = useState<{ id: string; label: string }[]>([]);
+
+  useEffect(() => {
+    fetch("/api/workspace/members", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((p) =>
+        setMembers(
+          (p.data?.members ?? []).map((m: { user: { id: string; name: string | null; email: string } }) => ({
+            id: m.user.id,
+            label: m.user.name || m.user.email,
+          }))
+        )
+      )
+      .catch(() => setMembers([]));
+  }, []);
 
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -171,6 +187,7 @@ export default function InboxPage() {
         if (data.success) {
           setMessages(data.data.messages);
           setPaused(Boolean(data.data.automationPaused));
+          setAssignee(data.data.assignedToUserId ?? "");
           writeCache(msgCacheKey(conversationId), data.data.messages);
         }
       } catch {
@@ -235,9 +252,25 @@ export default function InboxPage() {
     }
   }
 
+  async function assign(userId: string) {
+    if (!active?.contact.id) return;
+    setAssignee(userId);
+    await fetch(`/api/instagram/conversations/${active.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        instagramAccountId: selectedAccountId,
+        contactId: active.contact.id,
+        contactUsername: active.contact.username,
+        assignedToUserId: userId || null,
+      }),
+    }).catch(() => undefined);
+  }
+
   function openConversation(id: string) {
     setActiveId(id);
     setPaused(false);
+    setAssignee("");
     setSendError(null);
     // Paint any cached thread synchronously so the pane never flashes empty
     // or shows the previously open conversation while the fetch runs.
@@ -423,6 +456,21 @@ export default function InboxPage() {
                 <span className="truncate">
                   @{active.contact.username ?? "unknown"}
                 </span>
+                {members.length > 1 && (
+                  <select
+                    value={assignee}
+                    onChange={(e) => void assign(e.target.value)}
+                    aria-label="Who answers this person"
+                    className="ml-auto shrink-0 rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground"
+                  >
+                    <option value="">Not assigned</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   onClick={() => void togglePause()}

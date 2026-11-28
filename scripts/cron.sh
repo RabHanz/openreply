@@ -55,6 +55,7 @@ while true; do
       if [ "$last_slot" != "$hhmm" ]; then
         last_slot="$hhmm"
         call attach-next-reel
+        call broadcasts
       fi
       ;;
   esac

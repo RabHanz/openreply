@@ -212,6 +212,12 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                 <a
+                  href="/settings/integrations"
+                  className="inline-flex items-center justify-center rounded border border-border px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
+                >
+                  Values and integrations
+                </a>
+                <a
                   href={`/settings/account/${account.id}`}
                   className="inline-flex items-center justify-center rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
                 >

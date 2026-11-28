@@ -12,7 +12,7 @@ import {
   plainMetaError,
   setIceBreakers,
 } from "@/lib/meta/client";
-import { decryptToken } from "@/lib/meta/oauth";
+import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { smartModelConfigured } from "@/lib/smart/llm";
 
 export const dynamic = "force-dynamic";
@@ -38,6 +38,8 @@ const menuItemSchema = z
 const patchSchema = z.object({
   persistentMenu: z.array(menuItemSchema).max(5).optional(),
   defaultReplyMessage: z.string().max(1000).nullable().optional(),
+  capiDatasetId: z.union([z.string().regex(/^\d{5,30}$/, "The dataset id is a number from Events Manager"), z.literal("")]).nullable().optional(),
+  capiAccessToken: z.string().max(500).nullable().optional(),
   outgoingWebhookUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
   brandVoice: z.string().max(2000).nullable().optional(),
   smartProvider: z.enum(["gemini", "claude"]).optional(),
@@ -67,6 +69,8 @@ const SELECT = {
   persistentMenu: true,
   outgoingWebhookUrl: true,
   defaultReplyMessage: true,
+  capiDatasetId: true,
+  capiAccessToken: true,
   leadEmailFromName: true,
   leadEmailLogoUrl: true,
   leadEmailColor: true,
@@ -90,10 +94,11 @@ async function load(workspaceId: string, id: string) {
 }
 
 function view(account: NonNullable<Awaited<ReturnType<typeof load>>>) {
-  const { accessToken: _token, ...rest } = account;
+  const { accessToken: _token, capiAccessToken, ...rest } = account;
   void _token;
   return {
     ...rest,
+    capiConnected: Boolean(capiAccessToken),
     smartModelReady: smartModelConfigured(),
     claudeAvailable: Boolean(process.env.ANTHROPIC_API_KEY),
   };
@@ -131,7 +136,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
       { status: 400 }
     );
   }
-  const { iceBreakers, persistentMenu, ...fields } = parsed.data;
+  const { iceBreakers, persistentMenu, capiAccessToken, ...fields } = parsed.data;
 
   if (persistentMenu) {
     try {
@@ -194,6 +199,9 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
       ...(iceBreakers ? { iceBreakers } : {}),
       ...(persistentMenu ? { persistentMenu } : {}),
       ...(fields.outgoingWebhookUrl === "" ? { outgoingWebhookUrl: null } : {}),
+      ...(fields.capiDatasetId === "" ? { capiDatasetId: null } : {}),
+      // The token is write-only: stored encrypted, never sent back.
+      ...(capiAccessToken !== undefined ? { capiAccessToken: capiAccessToken?.trim() ? encryptToken(capiAccessToken.trim()) : null } : {}),
     },
     select: SELECT,
   });

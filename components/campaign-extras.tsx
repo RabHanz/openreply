@@ -47,6 +47,10 @@ export interface CampaignExtras {
   removeTags: string[];
   dmMessageVariants: string[];
   dmCards: CardItem[];
+  condition: { type: "tag" | "field"; key: string; value?: string } | null;
+  conditionElseMessage: string;
+  httpStepUrl: string;
+  httpStepField: string;
 }
 
 export interface CardItem {
@@ -82,6 +86,10 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   removeTags: [],
   dmMessageVariants: [],
   dmCards: [],
+  condition: null,
+  conditionElseMessage: "",
+  httpStepUrl: "",
+  httpStepField: "",
 };
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
@@ -111,6 +119,10 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     removeTags: Array.isArray(c.removeTags) ? (c.removeTags as string[]) : [],
     dmMessageVariants: Array.isArray(c.dmMessageVariants) ? (c.dmMessageVariants as string[]) : [],
     dmCards: Array.isArray(c.dmCards) ? (c.dmCards as CardItem[]) : [],
+    condition: (c.condition as CampaignExtras["condition"]) ?? null,
+    conditionElseMessage: (c.conditionElseMessage as string | null) ?? "",
+    httpStepUrl: (c.httpStepUrl as string | null) ?? "",
+    httpStepField: (c.httpStepField as string | null) ?? "",
   };
 }
 
@@ -158,6 +170,12 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
         ...(c.buttonLabel?.trim() ? { buttonLabel: c.buttonLabel.trim() } : {}),
       }))
       .filter((c) => c.title),
+    condition: e.condition?.key.trim()
+      ? { type: e.condition.type, key: e.condition.key.trim().toLowerCase(), ...(e.condition.value?.trim() ? { value: e.condition.value.trim() } : {}) }
+      : null,
+    conditionElseMessage: e.conditionElseMessage.trim(),
+    httpStepUrl: e.httpStepUrl.trim(),
+    httpStepField: e.httpStepUrl.trim() ? e.httpStepField.trim() : "",
   };
 }
 
@@ -455,6 +473,76 @@ export default function CampaignExtrasPanel({
           >
             + Add a card
           </button>
+        )}
+      </Section>
+
+      <Section title="Only for some people">
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={value.condition?.type ?? ""}
+            onChange={(e) =>
+              set({ condition: e.target.value ? { type: e.target.value as "tag" | "field", key: value.condition?.key ?? "" } : null })
+            }
+            className={`${inputClass} max-w-[12rem]`}
+            aria-label="Condition"
+          >
+            <option value="">Everyone gets the DM</option>
+            <option value="tag">Only people tagged</option>
+            <option value="field">Only people whose answer</option>
+          </select>
+          {value.condition && (
+            <input
+              value={value.condition.key}
+              onChange={(e) => set({ condition: { ...value.condition!, key: e.target.value } })}
+              placeholder={value.condition.type === "tag" ? "customer" : "email"}
+              className={`${inputClass} max-w-[10rem]`}
+              aria-label={value.condition.type === "tag" ? "Tag" : "Field name"}
+            />
+          )}
+          {value.condition?.type === "field" && (
+            <input
+              value={value.condition.value ?? ""}
+              onChange={(e) => set({ condition: { ...value.condition!, value: e.target.value } })}
+              placeholder="is (empty: has any answer)"
+              className={`${inputClass} max-w-[12rem]`}
+              aria-label="Field value"
+            />
+          )}
+        </div>
+        {value.condition && (
+          <textarea
+            value={value.conditionElseMessage}
+            onChange={(e) => set({ conditionElseMessage: e.target.value })}
+            placeholder="What everyone else gets (leave empty to send them nothing)"
+            rows={2}
+            maxLength={1000}
+            className={`${inputClass} resize-none`}
+            aria-label="Message for everyone else"
+          />
+        )}
+      </Section>
+
+      <Section title="Ask your own system first">
+        <p className="text-xs text-muted">
+          Before the DM goes, we POST the person (id, username, tags, answers) to this address and
+          save the reply&apos;s &quot;value&quot; as their answer. Write {"{field.name}"} in the DM to use it,
+          for example a discount code or an order status.
+        </p>
+        <input
+          value={value.httpStepUrl}
+          onChange={(e) => set({ httpStepUrl: e.target.value })}
+          placeholder="https://your-system.com/openreply"
+          className={inputClass}
+          aria-label="Request address"
+        />
+        {value.httpStepUrl.trim() && (
+          <input
+            value={value.httpStepField}
+            onChange={(e) => set({ httpStepField: e.target.value.replace(/[^\w-]/g, "") })}
+            placeholder="Save the answer as (e.g. code)"
+            className={inputClass}
+            aria-label="Answer name"
+          />
         )}
       </Section>
 
