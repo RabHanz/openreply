@@ -29,6 +29,16 @@ export class MetaApiError extends Error {
   }
 }
 
+const MESSAGES_OFF =
+  "Instagram is blocking messages for this account. In the Instagram app open Settings and activity, then Messages and story replies, Message controls, Connected tools, and turn on Allow access to messages.";
+
+/** Meta's error, in words an account owner can act on where we know them. */
+export function plainMetaError(error: unknown, fallback: string): string {
+  if (!(error instanceof MetaApiError)) return fallback;
+  if (/disabled access to Instagram Direct Messaging/i.test(error.message)) return MESSAGES_OFF;
+  return error.message;
+}
+
 export class TokenExpiredError extends MetaApiError {
   constructor(message: string, fbTraceId?: string) {
     super(190, undefined, fbTraceId, message);

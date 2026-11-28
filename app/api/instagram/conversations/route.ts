@@ -4,8 +4,8 @@ import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import {
   getConversationMessages,
   getConversations,
+  plainMetaError,
   sendDirectMessage,
-  MetaApiError,
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { windowFromMessages } from "@/lib/messaging/window";
@@ -87,10 +87,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data });
   } catch (err) {
     console.error("[Conversations] Error:", err);
-    const message =
-      err instanceof MetaApiError
-        ? err.message
-        : "Failed to load conversations";
+    const message = plainMetaError(err, "Failed to load conversations");
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
@@ -184,8 +181,7 @@ export async function POST(request: NextRequest) {
     console.error("[Conversations] Send error:", err);
     // Surface Meta's own message — the common case is the 24-hour messaging
     // window having closed, which the user needs to see explicitly.
-    const message =
-      err instanceof MetaApiError ? err.message : "Failed to send message";
+    const message = plainMetaError(err, "Failed to send message");
     return NextResponse.json({ success: false, error: message }, { status: 502 });
   }
 }

@@ -7,6 +7,7 @@ import {
   deleteIceBreakers,
   getIceBreakers,
   MetaApiError,
+  plainMetaError,
   setIceBreakers,
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
@@ -58,7 +59,7 @@ async function readLive(accessToken: string, igUserId: string) {
   } catch (error) {
     return {
       live: null,
-      liveError: error instanceof MetaApiError ? error.message : "Could not read from Instagram",
+      liveError: plainMetaError(error, "Could not read from Instagram"),
     };
   }
 }

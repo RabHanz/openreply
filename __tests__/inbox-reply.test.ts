@@ -21,6 +21,7 @@ vi.mock("@/lib/meta/client", () => ({
   getConversationMessages: mockGetMessages,
   sendDirectMessage: mockSend,
   MetaApiError: class extends Error {},
+  plainMetaError: (_e: unknown, f: string) => f,
 }));
 
 import { POST } from "@/app/api/instagram/conversations/route";
