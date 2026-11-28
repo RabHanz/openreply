@@ -51,6 +51,7 @@ interface Campaign {
     failed: number;
     clicks: number;
     ctr: number;
+    variants?: { variant: number; sent: number }[];
   };
 }
 
@@ -333,6 +334,19 @@ export default function CampaignDetailPage() {
                 </p>
               </div>
             ))}
+            {(campaign.analytics.variants?.length ?? 0) > 1 && (
+              <div className="panel col-span-full rounded p-4" data-testid="ab-variants">
+                <p className="text-sm text-muted">A/B versions of the DM</p>
+                <div className="mt-2 flex flex-wrap gap-4 text-sm">
+                  {campaign.analytics.variants!.map((v) => (
+                    <span key={v.variant}>
+                      {v.variant === 0 ? "Main" : `Version ${v.variant + 1}`}:{" "}
+                      <span className="font-semibold text-foreground">{v.sent}</span> sent
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -133,3 +133,26 @@ export async function setAutomationPaused(
     select: { automationPaused: true, pausedAt: true },
   });
 }
+
+/**
+ * Add tags (and answers) to a person, creating the contact if a comment is
+ * the first we've seen of them. Tags are kept lower-case and unique.
+ */
+export async function tagContact(
+  instagramAccountRowId: string,
+  igsid: string,
+  tags: string[],
+  fields?: Record<string, string>
+): Promise<void> {
+  const clean = tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (clean.length === 0 && !fields) return;
+  const where = { instagramAccountId_igsid: { instagramAccountId: instagramAccountRowId, igsid } };
+  const existing = await prisma.contact.findUnique({ where, select: { tags: true, fields: true } });
+  const nextTags = [...new Set([...(existing?.tags ?? []), ...clean])];
+  const nextFields = { ...((existing?.fields as Record<string, string> | null) ?? {}), ...(fields ?? {}) };
+  await prisma.contact.upsert({
+    where,
+    create: { instagramAccountId: instagramAccountRowId, igsid, tags: nextTags, fields: nextFields },
+    update: { tags: nextTags, fields: nextFields },
+  });
+}

@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
           mediaId: event.mediaId,
           originalMediaId: event.originalMediaId,
           source: "WEBHOOK",
+          live: event.live,
         },
         {
           jobId: `comment_${event.instagramAccountId}_${event.commentId}`,
@@ -159,6 +160,8 @@ export async function POST(request: NextRequest) {
           senderId: event.senderId,
           kind: event.kind,
           quickReplyPayload: event.quickReplyPayload,
+          ref: event.ref,
+          adId: event.adId,
         },
         {
           // Message ids can contain characters BullMQ rejects in a job id (":"

@@ -15,6 +15,12 @@ interface IceBreaker {
   answer: string;
 }
 
+interface MenuItem {
+  title: string;
+  answer?: string;
+  url?: string;
+}
+
 interface AccountSetup {
   id: string;
   username: string;
@@ -24,6 +30,8 @@ interface AccountSetup {
   welcomeMessageEnabled: boolean;
   welcomeMessage: string | null;
   iceBreakers: IceBreaker[];
+  persistentMenu: MenuItem[];
+  outgoingWebhookUrl: string | null;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
   leadEmailColor: string | null;
@@ -229,6 +237,94 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
                 .filter((b) => b.question && b.answer),
             })
           }
+        />
+      </Card>
+
+      <Card
+        title="DM menu"
+        hint="Up to 5 items in the menu beside the message box in a chat with you. Each one answers in the chat or opens a link. Instagram updates open chats when people refresh their inbox."
+      >
+        {draft.persistentMenu.map((m, i) => {
+          const setItem = (patch: Partial<MenuItem>) =>
+            set({ persistentMenu: draft.persistentMenu.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
+          return (
+            <div key={i} className="space-y-2 rounded-lg border border-border p-3">
+              <div className="flex items-center gap-2">
+                <input
+                  value={m.title}
+                  onChange={(e) => setItem({ title: e.target.value })}
+                  placeholder="Prices"
+                  maxLength={30}
+                  className={input}
+                  aria-label={`Menu item ${i + 1}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => set({ persistentMenu: draft.persistentMenu.filter((_, idx) => idx !== i) })}
+                  className="shrink-0 rounded px-2 py-1 text-xs text-muted hover:text-error"
+                >
+                  Remove
+                </button>
+              </div>
+              <input
+                value={m.url ?? ""}
+                onChange={(e) => setItem({ url: e.target.value })}
+                placeholder="A link it opens (or leave empty and write an answer)"
+                className={input}
+                aria-label={`Menu link ${i + 1}`}
+              />
+              {!m.url && (
+                <textarea
+                  value={m.answer ?? ""}
+                  onChange={(e) => setItem({ answer: e.target.value })}
+                  placeholder="The answer they get when they tap it"
+                  rows={2}
+                  maxLength={1000}
+                  className={`${input} resize-none`}
+                  aria-label={`Menu answer ${i + 1}`}
+                />
+              )}
+            </div>
+          );
+        })}
+        {draft.persistentMenu.length < 5 && (
+          <button
+            type="button"
+            onClick={() => set({ persistentMenu: [...draft.persistentMenu, { title: "", answer: "" }] })}
+            className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+          >
+            + Add a menu item
+          </button>
+        )}
+        <SaveButton
+          {...saveProps("menu")}
+          onClick={() =>
+            void save("menu", {
+              persistentMenu: draft.persistentMenu
+                .map((m): MenuItem => ({
+                  title: m.title.trim(),
+                  ...(m.url?.trim() ? { url: m.url.trim() } : { answer: m.answer?.trim() ?? "" }),
+                }))
+                .filter((m) => m.title && (m.url || m.answer)),
+            })
+          }
+        />
+      </Card>
+
+      <Card
+        title="Send events to your tools"
+        hint="Each DM sent and each email or phone collected is posted as JSON to this address. Use a Zapier or Make webhook, n8n, or a Google Sheets script."
+      >
+        <input
+          value={draft.outgoingWebhookUrl ?? ""}
+          onChange={(e) => set({ outgoingWebhookUrl: e.target.value })}
+          placeholder="https://hooks.zapier.com/hooks/catch/…"
+          className={input}
+          aria-label="Webhook address"
+        />
+        <SaveButton
+          {...saveProps("webhook")}
+          onClick={() => void save("webhook", { outgoingWebhookUrl: draft.outgoingWebhookUrl?.trim() ?? "" })}
         />
       </Card>
 

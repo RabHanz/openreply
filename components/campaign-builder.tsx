@@ -360,7 +360,8 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
     setError(null);
 
     if (!selectedAccountId) return setError("Connect an Instagram account first.");
-    if (triggerScope === "specific" && !postId)
+    const otherTrigger = extras.liveCommentsEnabled || Boolean(extras.refKey.trim()) || extras.adTriggerEnabled;
+    if (triggerScope === "specific" && !postId && !otherTrigger)
       return setError("Pick a post or reel to trigger the campaign.");
     if (matchMode === "specific" && keywords.length === 0)
       return setError("Add at least one keyword, or switch to any word.");

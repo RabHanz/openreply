@@ -21,6 +21,25 @@ const followUpStep = z.object({
   message: z.string().trim().min(1).max(1000),
   attachments: attachmentListSchema.optional(),
 });
+const card = z.object({
+  title: z.string().trim().min(1).max(80),
+  subtitle: z.string().trim().max(80).optional(),
+  imageUrl: z.union([z.string().url(), z.literal("")]).optional(),
+  url: z.union([z.string().url(), z.literal("")]).optional(),
+  buttonLabel: z.string().trim().max(20).optional(),
+});
+const parityFields = {
+  liveCommentsEnabled: z.boolean().optional(),
+  refKey: z
+    .union([z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, "A link name uses letters, numbers, - and _"), z.literal("")])
+    .optional()
+    .nullable(),
+  adTriggerEnabled: z.boolean().optional(),
+  adIds: z.array(z.string().trim().regex(/^\d{5,30}$/, "An ad id is a number from Ads Manager")).max(20).optional(),
+  addTags: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+  dmMessageVariants: z.array(z.string().max(1000)).max(4).optional(),
+  dmCards: z.array(card).max(10).optional(),
+};
 const quickReply = z.object({
   title: z.string().trim().min(1).max(20),
   reply: z.string().trim().min(1).max(1000),
@@ -85,7 +104,7 @@ const createAutomationSchema = z
     quickReplyQuestion: z.string().max(640).optional().nullable(),
     quickReplies: z.array(quickReply).max(13).optional().default([]),
     leadCaptureEnabled: z.boolean().optional().default(false),
-    leadCaptureType: z.enum(["email", "phone"]).optional().default("email"),
+    leadCaptureType: z.enum(["email", "phone", "answer"]).optional().default("email"),
     leadCapturePrompt: z.string().max(640).optional().nullable(),
     smartRepliesEnabled: z.boolean().optional().default(false),
     smartResourceDescription: z.string().max(500).optional().nullable(),
@@ -94,6 +113,7 @@ const createAutomationSchema = z
     openingDmAttachments: attachmentListSchema.optional().default([]),
     followUpAttachments: attachmentListSchema.optional().default([]),
     attachmentButtonLabel: z.string().max(20).optional().nullable(),
+    ...parityFields,
   })
   .refine((d) => sequenceFits(d.followUpDelayMinutes, d.followUpSteps), {
     message: "All follow-ups together must go out within 23½ hours, to stay inside Instagram's 24-hour window",
@@ -101,7 +121,13 @@ const createAutomationSchema = z
   })
   // A campaign must target a specific post, any post, or the next reel.
   .refine(
-    (d) => d.matchAnyPost || d.pendingNextReel || Boolean(d.postId),
+    (d) =>
+      d.matchAnyPost ||
+      d.pendingNextReel ||
+      Boolean(d.postId) ||
+      d.liveCommentsEnabled ||
+      Boolean(d.refKey) ||
+      d.adTriggerEnabled,
     { message: "Choose which post(s) trigger the campaign", path: ["postId"] }
   )
   // And it must match either specific words or any word.
@@ -151,7 +177,7 @@ const updateAutomationSchema = z.object({
   quickReplyQuestion: z.string().max(640).optional().nullable(),
   quickReplies: z.array(quickReply).max(13).optional(),
   leadCaptureEnabled: z.boolean().optional(),
-  leadCaptureType: z.enum(["email", "phone"]).optional(),
+  leadCaptureType: z.enum(["email", "phone", "answer"]).optional(),
   leadCapturePrompt: z.string().max(640).optional().nullable(),
   smartRepliesEnabled: z.boolean().optional(),
   smartResourceDescription: z.string().max(500).optional().nullable(),
@@ -160,6 +186,7 @@ const updateAutomationSchema = z.object({
   openingDmAttachments: attachmentListSchema.optional(),
   followUpAttachments: attachmentListSchema.optional(),
   attachmentButtonLabel: z.string().max(20).optional().nullable(),
+  ...parityFields,
   reportShareEnabled: z.boolean().optional(),
   // Empty string clears the tracked link; a URL updates/creates it; undefined
   // leaves it unchanged.
@@ -230,7 +257,7 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  const [statusCounts, clickCounts, keywordCounts] = await Promise.all([
+  const [statusCounts, clickCounts, keywordCounts, variantCounts] = await Promise.all([
     prisma.dmLog.groupBy({
       by: ["automationId", "status"],
       where: { workspaceId },
@@ -244,6 +271,11 @@ export async function GET(request: NextRequest) {
     prisma.dmLog.groupBy({
       by: ["automationId", "matchedKeyword"],
       where: { workspaceId, matchedKeyword: { not: null } },
+      _count: { _all: true },
+    }),
+    prisma.dmLog.groupBy({
+      by: ["automationId", "variant"],
+      where: { workspaceId, status: "SENT", variant: { not: null } },
       _count: { _all: true },
     }),
   ]);
@@ -321,6 +353,11 @@ export async function GET(request: NextRequest) {
         analytics: {
           ...item,
           ctr: calculateCtr(item.clicks, item.sent),
+          // A/B: how many got each version of the DM (0 = the main one).
+          variants: variantCounts
+            .filter((row) => row.automationId === automation.id)
+            .map((row) => ({ variant: row.variant as number, sent: row._count._all }))
+            .sort((a, b) => a.variant - b.variant),
         },
       };
     }),
@@ -497,6 +534,13 @@ export async function POST(request: NextRequest) {
       openingDmAttachments: parsed.data.openingDmEnabled ? parsed.data.openingDmAttachments : [],
       followUpAttachments: parsed.data.followUpEnabled ? parsed.data.followUpAttachments : [],
       attachmentButtonLabel: parsed.data.attachmentButtonLabel?.trim() || null,
+      liveCommentsEnabled: parsed.data.liveCommentsEnabled ?? false,
+      refKey: parsed.data.refKey || null,
+      adTriggerEnabled: parsed.data.adTriggerEnabled ?? false,
+      adIds: parsed.data.adIds ?? [],
+      addTags: (parsed.data.addTags ?? []).map((t) => t.toLowerCase()),
+      dmMessageVariants: (parsed.data.dmMessageVariants ?? []).map((v) => v.trim()).filter(Boolean),
+      dmCards: parsed.data.dmCards ?? [],
       workspaceId,
       instagramAccountId: instagramAccount.id,
       reportShareSlug: generateReportShareSlug(),
@@ -611,6 +655,11 @@ export async function PATCH(request: NextRequest) {
     automationData.postUrl = null;
   }
   // Keep the public-reply variations list and the legacy single field in sync.
+  if (automationData.refKey === "") automationData.refKey = null;
+  if (automationData.addTags) automationData.addTags = automationData.addTags.map((t) => t.toLowerCase());
+  if (automationData.dmMessageVariants) {
+    automationData.dmMessageVariants = automationData.dmMessageVariants.map((v) => v.trim()).filter(Boolean);
+  }
   if (automationData.publicReplyMessages !== undefined) {
     const list = automationData.publicReplyMessages
       .map((m) => m.trim())

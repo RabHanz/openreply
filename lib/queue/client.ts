@@ -36,6 +36,8 @@ export interface ProcessCommentJob {
   // Which path enqueued this comment. Recorded in the shared ProcessedComment
   // dedup store so the reconciler can tell webhook- from polling-caught comments.
   source?: CommentSource;
+  // A comment during an Instagram Live (webhook field live_comments).
+  live?: boolean;
 }
 
 // Delivered when a user taps an opening DM's button — carries the reveal target.
@@ -70,8 +72,11 @@ export interface ProcessMessageJob {
   messageText: string;
   senderId: string;
   // Missing on jobs queued before story triggers existed: a plain DM.
-  kind?: "dm" | "story_reply" | "story_mention";
+  kind?: "dm" | "story_reply" | "story_mention" | "referral" | "ad";
   quickReplyPayload?: string;
+  // ig.me/m/<username>?ref=<ref>, or the ref an ad set; adId on a Click-to-Instagram-Direct ad.
+  ref?: string;
+  adId?: string;
 }
 
 export type DmQueueJob =

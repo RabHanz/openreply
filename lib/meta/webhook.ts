@@ -45,7 +45,11 @@ export interface WebhookCommentEvent {
    * matching has to consider it as well as mediaId.
    */
   originalMediaId?: string;
+  /** A comment during an Instagram Live (field live_comments). */
+  live?: boolean;
 }
+
+type Referral = { ref?: string; source?: string; type?: string; ad_id?: string };
 
 interface WebhookEntry {
   id: string;
@@ -75,6 +79,9 @@ interface WebhookEntry {
     sender?: { id?: string };
     recipient?: { id?: string };
     postback?: { mid?: string; title?: string; payload?: string };
+    // An ig.me link with ?ref= opened an existing conversation.
+    referral?: Referral;
+    timestamp?: number;
     read?: { watermark?: number; seq?: number };
     message?: {
       mid?: string;
@@ -87,12 +94,14 @@ interface WebhookEntry {
       reply_to?: { mid?: string; story?: { id?: string; url?: string } };
       // Set when the person tapped one of our quick-reply buttons.
       quick_reply?: { payload?: string };
+      // The first message after a Click-to-Instagram-Direct ad (source ADS).
+      referral?: Referral;
     };
   }>;
 }
 
 /** What kind of inbound message this is; each kind has its own trigger. */
-export type MessageKind = "dm" | "story_reply" | "story_mention";
+export type MessageKind = "dm" | "story_reply" | "story_mention" | "referral" | "ad";
 
 export interface WebhookMessageEvent {
   instagramAccountId: string;
@@ -101,6 +110,8 @@ export interface WebhookMessageEvent {
   senderId: string;
   kind: MessageKind;
   quickReplyPayload?: string;
+  ref?: string;
+  adId?: string;
 }
 
 export interface WebhookPostbackEvent {
@@ -130,7 +141,7 @@ export function parseCommentEvents(payload: WebhookPayload): WebhookCommentEvent
 
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
-      if (change.field !== "comments") continue;
+      if (change.field !== "comments" && change.field !== "live_comments") continue;
 
       const value = change.value;
       const commentId = value?.id ?? value?.comment_id;
@@ -163,6 +174,7 @@ export function parseCommentEvents(payload: WebhookPayload): WebhookCommentEvent
         commenterName: value.from?.username,
         mediaId,
         originalMediaId,
+        ...(change.field === "live_comments" ? { live: true } : {}),
       });
     }
   }
@@ -223,6 +235,20 @@ export function parseMessageEvents(
   for (const entry of payload.entry ?? []) {
     for (const messaging of entry.messaging ?? []) {
       const message = messaging.message;
+      const senderOf = messaging.sender?.id;
+      const accountOf = entry.id ?? messaging.recipient?.id;
+      // An ig.me/m/<username>?ref=... link opened a conversation that already existed.
+      if (!message && messaging.referral?.ref && senderOf && accountOf && senderOf !== accountOf) {
+        events.push({
+          instagramAccountId: accountOf,
+          messageId: `ref_${senderOf}_${messaging.timestamp ?? entry.time}`,
+          messageText: "",
+          senderId: senderOf,
+          kind: "referral",
+          ref: messaging.referral.ref,
+        });
+        continue;
+      }
       if (!message) continue;
       if (message.is_echo || message.is_deleted || message.is_unsupported) {
         continue;
@@ -237,13 +263,18 @@ export function parseMessageEvents(
       const isMention = (message.attachments ?? []).some(
         (a) => a.type === "story_mention"
       );
+      const referral = message.referral;
       const kind: MessageKind = isMention
         ? "story_mention"
-        : message.reply_to?.story
-          ? "story_reply"
-          : "dm";
+        : referral?.source === "ADS"
+          ? "ad"
+          : referral?.ref
+            ? "referral"
+            : message.reply_to?.story
+              ? "story_reply"
+              : "dm";
 
-      if ((!text && !isMention) || !messageId || !senderId || !accountId) continue;
+      if ((!text && !isMention && !referral) || !messageId || !senderId || !accountId) continue;
       // Ignore anything the connected account sent to itself.
       if (senderId === accountId) continue;
 
@@ -256,6 +287,8 @@ export function parseMessageEvents(
         ...(message.quick_reply?.payload
           ? { quickReplyPayload: message.quick_reply.payload }
           : {}),
+        ...(referral?.ref ? { ref: referral.ref } : {}),
+        ...(referral?.ad_id ? { adId: referral.ad_id } : {}),
       });
     }
   }

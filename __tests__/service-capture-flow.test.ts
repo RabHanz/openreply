@@ -204,3 +204,12 @@ describe("findKeywordCollision", () => {
     ).toBeNull();
   });
 });
+
+describe("capture flow attachments", () => {
+  it("sets files only when the caller sends them, so a re-arm keeps existing ones", () => {
+    const pdf = { type: "file" as const, url: "https://or.test/m/t/a.pdf" };
+    expect(toAutomationData(captureFlowBodySchema.parse({ ...BODY, attachments: [pdf] }), "k").dmAttachments).toEqual([pdf]);
+    expect("dmAttachments" in toAutomationData(captureFlowBodySchema.parse(BODY), "k")).toBe(false);
+    expect(captureFlowBodySchema.safeParse({ ...BODY, attachments: [{ type: "gif", url: "x" }] }).success).toBe(false);
+  });
+});

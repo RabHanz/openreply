@@ -947,6 +947,93 @@ export async function getIceBreakers(
   return first?.call_to_actions ?? first?.ice_breakers?.[0]?.call_to_actions ?? [];
 }
 
+export type MenuItem = { type: "postback"; title: string; payload: string } | { type: "web_url"; title: string; url: string };
+
+/** The persistent menu in the DM composer (Meta suggests at most 5 items). */
+export async function setPersistentMenu(
+  accessToken: string,
+  igUserId: string,
+  items: MenuItem[]
+): Promise<{ success: boolean }> {
+  const response = await fetch(`${instagramGraphBase()}/${igUserId}/messenger_profile`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      platform: "instagram",
+      persistent_menu: [
+        {
+          locale: "default",
+          call_to_actions: items.slice(0, 5).map((i) => ({ ...i, title: i.title.slice(0, 30) })),
+        },
+      ],
+    }),
+  });
+  return handleResponse(response);
+}
+
+export async function deletePersistentMenu(
+  accessToken: string,
+  igUserId: string
+): Promise<{ success: boolean }> {
+  const response = await fetch(`${instagramGraphBase()}/${igUserId}/messenger_profile`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ platform: "instagram", fields: ["persistent_menu"] }),
+  });
+  return handleResponse(response);
+}
+
+export interface Card {
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  url?: string;
+  buttonLabel?: string;
+}
+
+/** One card, or a swipeable gallery of up to 10 (Meta's generic template). */
+export async function sendCards(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string,
+  cards: Card[]
+): Promise<{ recipient_id: string; message_id: string }> {
+  const elements = cards.slice(0, 10).map((c) => ({
+    title: c.title.slice(0, 80),
+    ...(c.subtitle ? { subtitle: c.subtitle.slice(0, 80) } : {}),
+    ...(c.imageUrl ? { image_url: c.imageUrl } : {}),
+    ...(c.url
+      ? {
+          default_action: { type: "web_url", url: c.url },
+          buttons: [{ type: "web_url", url: c.url, title: (c.buttonLabel || "Open").slice(0, 20) }],
+        }
+      : {}),
+  }));
+  const response = await fetch(`${instagramGraphBase()}/${instagramAccountId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      recipient: { id: userId },
+      message: { attachment: { type: "template", payload: { template_type: "generic", elements } } },
+    }),
+  });
+  return handleResponse(response);
+}
+
+/** "typing…" in their chat before a message, like a person writing. */
+export async function sendTypingOn(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string
+): Promise<{ recipient_id: string }> {
+  const response = await fetch(`${instagramGraphBase()}/${instagramAccountId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ recipient: { id: userId }, sender_action: "typing_on" }),
+  });
+  return handleResponse(response);
+}
+
 export async function debugToken(inputToken: string, accessToken: string) {
   const url = new URL(`${facebookGraphBase()}/debug_token`);
   url.searchParams.set("input_token", inputToken);

@@ -26,8 +26,12 @@ import {
   sendPrivateReplyWithLinkButton,
   sendQuickReplies,
   sendAttachment,
+  sendCards,
+  sendTypingOn,
+  type Card,
   type LinkButton,
 } from "@/lib/meta/client";
+import { emitEvent } from "@/lib/outgoing-webhook";
 import { attachmentsOf } from "@/lib/media";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
@@ -43,11 +47,13 @@ import {
   isAutomationPaused,
   recordInbound,
   setAwaitingLead,
+  tagContact,
   type AwaitingLead,
 } from "@/lib/contacts";
 import { windowFromLastInbound } from "@/lib/messaging/window";
 import {
   extractLead,
+  leadKindOf,
   LEAD_PROMPT_DEFAULT,
   LEAD_RETRY,
   type LeadKind,
@@ -159,9 +165,65 @@ async function sendFiles(
 export const FILES_PAYLOAD_PREFIX = "files:";
 const DEFAULT_FILES_BUTTON = "Send it here";
 
+/** A card or gallery after the link; best effort, like files. */
+async function sendCardsIfAny(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string,
+  cards: unknown,
+  context: string
+): Promise<boolean> {
+  const list = (Array.isArray(cards) ? (cards as Card[]) : []).filter((c) => c?.title?.trim());
+  if (list.length === 0) return false;
+  try {
+    await sendCards(accessToken, instagramAccountId, userId, list);
+    return true;
+  } catch (error) {
+    console.log(`[DM Worker] Cards not sent in ${context}:`, formatError(error));
+    return false;
+  }
+}
+
+/** A/B: the main DM or one of its versions, at random. Variant 0 is the main one. */
+export function pickVariant<T extends { dmMessage: string; dmMessageVariants?: string[] | null }>(
+  automation: T,
+  random: () => number = Math.random
+): { automation: T; variant: number } {
+  const versions = [automation.dmMessage, ...(automation.dmMessageVariants ?? []).filter((v) => v.trim())];
+  const variant = Math.min(versions.length - 1, Math.floor(random() * versions.length));
+  return { automation: { ...automation, dmMessage: versions[variant] }, variant };
+}
+
+type SentCampaign = {
+  id: string;
+  name: string;
+  instagramAccountId: string;
+  addTags?: string[] | null;
+  instagramAccount: { username?: string; outgoingWebhookUrl?: string | null };
+};
+
+/** After a DM went: tag the person and tell the owner's webhook. Never throws. */
+async function afterSent(automation: SentCampaign, igsid: string, username: string | null, data?: Record<string, unknown>) {
+  try {
+    if (automation.addTags?.length) await tagContact(automation.instagramAccountId, igsid, automation.addTags);
+  } catch (error) {
+    console.log("[DM Worker] Tags not saved:", formatError(error));
+  }
+  await emitEvent(automation.instagramAccount.outgoingWebhookUrl, {
+    event: "dm_sent",
+    account: automation.instagramAccount.username ?? "",
+    campaignId: automation.id,
+    campaignName: automation.name,
+    contactId: igsid,
+    username,
+    data,
+  });
+}
+
 type RevealAutomation = {
   dmMessage: string;
   dmAttachments?: unknown;
+  dmCards?: unknown;
   linkButtonLabel: string | null;
   trackedLinks: WorkerTrackedLink[];
   instagramAccount: { instagramId: string };
@@ -179,8 +241,11 @@ async function sendRevealDirectMessage(
   commenterName: string | null,
   context: string
 ): Promise<void> {
+  const igId = automation.instagramAccount.instagramId;
+  await sendTypingOn(accessToken, igId, userId).catch(() => undefined);
   await sendRevealText(accessToken, automation, userId, commenterName, context);
-  await sendFiles(accessToken, automation.instagramAccount.instagramId, userId, automation.dmAttachments, context);
+  await sendFiles(accessToken, igId, userId, automation.dmAttachments, context);
+  await sendCardsIfAny(accessToken, igId, userId, automation.dmCards, context);
 }
 
 async function sendRevealText(
@@ -331,7 +396,7 @@ async function deliverOrAskForLead(
   context: string
 ): Promise<void> {
   if (automation.leadCaptureEnabled) {
-    const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+    const kind = leadKindOf(automation.leadCaptureType);
     await sendDirectMessage(
       accessToken,
       automation.instagramAccount.instagramId,
@@ -370,7 +435,7 @@ async function handleLeadAnswer(
   });
   if (!automation?.instagramAccount.accessToken) return;
   const accessToken = decryptToken(automation.instagramAccount.accessToken);
-  const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+  const kind = leadKindOf(automation.leadCaptureType);
   const priorLog = await prisma.dmLog.findFirst({
     where: { automationId: automation.id, commenterId: senderId },
     select: { commenterName: true },
@@ -409,6 +474,16 @@ async function handleLeadAnswer(
       update: {},
     });
     leadId = lead.id;
+    await tagContact(automation.instagramAccountId, senderId, automation.addTags ?? [], { [kind]: value }).catch(() => undefined);
+    await emitEvent(automation.instagramAccount.outgoingWebhookUrl, {
+      event: "lead_captured",
+      account: automation.instagramAccount.username,
+      campaignId: automation.id,
+      campaignName: automation.name,
+      contactId: senderId,
+      username: commenterName,
+      data: { kind, value },
+    });
   }
 
   await sendRevealDirectMessage(accessToken, automation, senderId, commenterName, "lead capture");
@@ -609,11 +684,16 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       // A comment left on an ad carries the ad's own media id, while the
       // campaign is bound to the post the ad was created from, so both ids
       // have to be considered or the comment is dropped without a trace.
-      OR: [
-        { postId: mediaId },
-        ...(originalMediaId ? [{ postId: originalMediaId }] : []),
-        { matchAnyPost: true },
-      ],
+      // A Live has no post to bind to ahead of time: Live campaigns take any Live.
+      ...(job.data.live
+        ? { liveCommentsEnabled: true }
+        : {
+            OR: [
+              { postId: mediaId },
+              ...(originalMediaId ? [{ postId: originalMediaId }] : []),
+              { matchAnyPost: true },
+            ],
+          }),
       isActive: true,
       instagramAccount: {
         instagramId: instagramAccountId,
@@ -634,7 +714,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     orderBy: { createdAt: "asc" },
   });
 
-  for (const automation of automations) {
+  for (const campaign of automations) {
+    const { automation, variant } = pickVariant(campaign);
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = automation.matchAnyWord
       ? { matched: true, matchedKeyword: null }
@@ -968,8 +1049,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // (opening DM → follow gate → link). Without an opening DM, we check follow
     // status at comment time: confirmed followers get the link now, everyone
     // else gets the "follow me first" prompt (re-verified on tap).
+    const hasCards = Array.isArray(automation.dmCards) && automation.dmCards.length > 0;
     const filesButton =
-      attachmentsOf(automation.dmAttachments).length > 0
+      attachmentsOf(automation.dmAttachments).length > 0 || hasCards
         ? {
             title: automation.attachmentButtonLabel?.trim() || DEFAULT_FILES_BUTTON,
             payload: `${FILES_PAYLOAD_PREFIX}${automation.id}`,
@@ -1020,7 +1102,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       } else if (automation.leadCaptureEnabled) {
         // Ask for the email or phone in the one private reply; their answer
         // opens the conversation and the link follows (handleLeadAnswer).
-        const kind = (automation.leadCaptureType === "phone" ? "phone" : "email") as LeadKind;
+        const kind = leadKindOf(automation.leadCaptureType);
         await sendPrivateReply(
           accessToken,
           automation.instagramAccount.instagramId,
@@ -1127,8 +1209,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "SENT",
           dmSentAt: new Date(),
           errorMessage: null,
+          variant,
         },
       });
+      await afterSent(automation, commenterId, commenterName ?? null, { trigger: job.data.live ? "live_comment" : "comment", commentText, variant });
     } catch (error) {
       await releaseWorkspaceDMReservation(
         automation.workspaceId,
@@ -1181,6 +1265,18 @@ async function answerIceBreaker(
   );
 }
 
+/** A tap on a DM menu item that answers in the chat. */
+async function answerMenuItem(instagramAccountId: string, userId: string, payload: string): Promise<void> {
+  const index = Number(payload.slice("menu:".length));
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { accessToken: true, persistentMenu: true },
+  });
+  const item = (account?.persistentMenu as { answer?: string }[] | undefined)?.[index];
+  if (!account?.accessToken || !item?.answer?.trim()) return;
+  await sendDirectMessage(decryptToken(account.accessToken), instagramAccountId, userId, item.answer.trim());
+}
+
 /** First DM from someone new, and no campaign answered it: say hello once. */
 async function sendWelcome(instagramAccountId: string, userId: string): Promise<void> {
   const account = await prisma.instagramAccount.findUnique({
@@ -1210,6 +1306,10 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 
   if (payload.startsWith("icebreaker:")) {
     await answerIceBreaker(instagramAccountId, userId, payload);
+    return;
+  }
+  if (payload.startsWith("menu:")) {
+    await answerMenuItem(instagramAccountId, userId, payload);
     return;
   }
 
@@ -1335,7 +1435,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // The opening DM was a private reply, which carries text only; its files
     // go now that the tap has opened the conversation.
     await sendFiles(accessToken, instagramAccountId, userId, automation.openingDmAttachments, "opening DM");
-    await deliverOrAskForLead(accessToken, automation, userId, commenterName, "postback");
+    const { automation: picked, variant } = pickVariant(automation);
+    await deliverOrAskForLead(accessToken, picked, userId, commenterName, "postback");
+    await afterSent(automation, userId, commenterName, { trigger: "button_tap", variant });
     await prisma.dmLog.upsert({
       where: {
         automationId_commentId: { automationId: automation.id, commentId: dedupeId },
@@ -1350,8 +1452,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         commentId: dedupeId,
         status: "SENT",
         dmSentAt: new Date(),
+        variant,
       },
-      update: { status: "SENT", dmSentAt: new Date(), errorMessage: null },
+      update: { status: "SENT", dmSentAt: new Date(), errorMessage: null, variant },
     });
   } catch (error) {
     await releaseWorkspaceDMReservation(automation.workspaceId, usage.periodStart);
@@ -1424,7 +1527,9 @@ async function answerFilesTap(
     select: { commenterName: true },
   });
   const commenterName = openingLog?.commenterName ?? null;
-  const sent = await sendFiles(accessToken, instagramAccountId, userId, automation.dmAttachments, "files button");
+  const sent =
+    (await sendFiles(accessToken, instagramAccountId, userId, automation.dmAttachments, "files button")) +
+    ((await sendCardsIfAny(accessToken, instagramAccountId, userId, automation.dmCards, "files button")) ? 1 : 0);
   await prisma.dmLog.upsert({
     where: { automationId_commentId: { automationId: automation.id, commentId: `files:${userId}` } },
     create: {
@@ -1566,12 +1671,24 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   }
 
   // Each kind of message has its own switch on the campaign.
+  // A ref link names its campaign; an ad matches campaigns listing that ad,
+  // or any ad when the list is empty.
   const trigger =
     kind === "story_mention"
       ? { storyMentionTriggerEnabled: true }
       : kind === "story_reply"
         ? { storyReplyTriggerEnabled: true }
-        : { dmTriggerEnabled: true };
+        : kind === "referral"
+          ? { refKey: job.data.ref ?? "" }
+          : kind === "ad"
+            ? {
+                OR: [
+                  ...(job.data.ref ? [{ refKey: job.data.ref }] : []),
+                  { adTriggerEnabled: true, adIds: { isEmpty: true } },
+                  ...(job.data.adId ? [{ adTriggerEnabled: true, adIds: { has: job.data.adId } }] : []),
+                ],
+              }
+            : { dmTriggerEnabled: true };
 
   const automations = await prisma.automation.findMany({
     where: {
@@ -1590,13 +1707,19 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
     orderBy: { createdAt: "asc" },
   });
 
+  if (kind === "ad" && automations.length === 0 && messageText) {
+    await processMessage({ ...job, data: { ...job.data, kind: "dm" } } as Job<ProcessMessageJob>);
+    return;
+  }
+
   const dedupeId = `dm:${messageId}`;
   let answered = false;
 
-  for (const automation of automations) {
-    // A story mention has no words to match: the mention itself is the trigger.
+  for (const campaign of automations) {
+    const { automation, variant } = pickVariant(campaign);
+    // A story mention, a ref link or an ad has no words to match: it is the trigger.
     const matchResult =
-      automation.matchAnyWord || kind === "story_mention"
+      automation.matchAnyWord || kind === "story_mention" || kind === "referral" || kind === "ad"
         ? { matched: true, matchedKeyword: null }
         : matchKeywords(
             messageText,
@@ -1631,7 +1754,11 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
       instagramAccountId: automation.instagramAccountId,
       commenterId: senderId,
       commentText:
-        kind === "story_mention"
+        kind === "referral"
+          ? `(opened ig.me link, ref ${job.data.ref})`
+          : kind === "ad"
+            ? `(from ad ${job.data.adId ?? ""}) ${messageText}`.trim()
+            : kind === "story_mention"
           ? "(mentioned you in their story)"
           : kind === "story_reply"
             ? `(story reply) ${messageText}`
@@ -1768,13 +1895,16 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
           commenterName,
           status: "SENT",
           dmSentAt: new Date(),
+          variant,
         },
         update: {
           status: "SENT",
           dmSentAt: new Date(),
           errorMessage: null,
+          variant,
         },
       });
+      await afterSent(automation, senderId, commenterName, { trigger: kind, messageText, variant });
     } catch (error) {
       await releaseWorkspaceDMReservation(
         automation.workspaceId,

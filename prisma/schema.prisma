@@ -150,6 +150,10 @@ model InstagramAccount {
   leadEmailFromName     String?
   leadEmailLogoUrl      String?
   leadEmailColor        String?
+  /// Up to 5 { title, answer?, url? } items in the DM menu (Meta's persistent menu).
+  persistentMenu        Json    @default("[]")
+  /// POSTed a JSON event for every DM sent and lead captured (Zapier, Make, Sheets).
+  outgoingWebhookUrl    String?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -161,6 +165,7 @@ model InstagramAccount {
   contacts          Contact[]
   smartReplies      SmartReply[]
   leads             Lead[]
+  broadcasts        Broadcast[]
 
   @@index([workspaceId])
 }
@@ -185,6 +190,10 @@ model Contact {
   awaitingLeadAutomationId String?
   awaitingLeadAttempts     Int       @default(0)
   awaitingLeadSince        DateTime?
+  /// Labels set by campaigns or by hand; broadcasts can pick people by them.
+  tags               String[] @default([])
+  /// Answers they gave (lead capture, a question): { fieldName: value }.
+  fields             Json     @default("{}")
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -278,6 +287,20 @@ model Automation {
   openingDmAttachments Json    @default("[]")
   followUpAttachments  Json    @default("[]")
   attachmentButtonLabel String?
+  // More triggers: a comment during an Instagram Live (keywords apply), an
+  // ig.me/m/<username>?ref=<refKey> link, and a Click-to-Instagram-Direct ad
+  // (adIds empty = any ad).
+  liveCommentsEnabled Boolean  @default(false)
+  refKey              String?
+  adTriggerEnabled    Boolean  @default(false)
+  adIds               String[] @default([])
+  // Tags added to the contact when this campaign answers them.
+  addTags             String[] @default([])
+  // A/B: other versions of dmMessage, picked at random per person; DmLog.variant
+  // records which one went (0 = dmMessage).
+  dmMessageVariants   String[] @default([])
+  // A card or a swipeable gallery after the link: [{ title, subtitle, imageUrl, url, buttonLabel }].
+  dmCards             Json     @default("[]")
   reportShareSlug    String? @unique
   reportShareEnabled Boolean @default(true)
 
@@ -377,6 +400,8 @@ model DmLog {
   // retries; a DM failure never blocks or re-posts the public reply.
   publicReplySentAt DateTime?
   publicReplyError  String?
+  /// Which A/B version of the DM went (0 = the main one).
+  variant           Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -550,6 +575,26 @@ model MediaFile {
   createdAt   DateTime @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+/// One message sent to everyone still inside Instagram's 24-hour window.
+model Broadcast {
+  id                 String   @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String
+  message            String
+  attachments        Json     @default("[]")
+  /// Only contacts carrying this tag; null = everyone in the window.
+  tag                String?
+  sentCount          Int      @default(0)
+  failedCount        Int      @default(0)
+  /// Contacts outside the window or paused, not messaged.
+  skippedCount       Int      @default(0)
+  createdAt          DateTime @default(now())
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
 }

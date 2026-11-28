@@ -26,7 +26,7 @@ export interface CampaignExtras {
   followUpSteps: FollowUpStep[];
   followUpStopOnReply: boolean;
   leadCaptureEnabled: boolean;
-  leadCaptureType: "email" | "phone";
+  leadCaptureType: "email" | "phone" | "answer";
   leadCapturePrompt: string;
   storyReplyTriggerEnabled: boolean;
   storyMentionTriggerEnabled: boolean;
@@ -37,6 +37,21 @@ export interface CampaignExtras {
   openingDmAttachments: Attachment[];
   followUpAttachments: Attachment[];
   attachmentButtonLabel: string;
+  liveCommentsEnabled: boolean;
+  refKey: string;
+  adTriggerEnabled: boolean;
+  adIds: string[];
+  addTags: string[];
+  dmMessageVariants: string[];
+  dmCards: CardItem[];
+}
+
+export interface CardItem {
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  url?: string;
+  buttonLabel?: string;
 }
 
 export const DEFAULT_EXTRAS: CampaignExtras = {
@@ -56,6 +71,13 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   openingDmAttachments: [],
   followUpAttachments: [],
   attachmentButtonLabel: "",
+  liveCommentsEnabled: false,
+  refKey: "",
+  adTriggerEnabled: false,
+  adIds: [],
+  addTags: [],
+  dmMessageVariants: [],
+  dmCards: [],
 };
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
@@ -65,7 +87,7 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     followUpSteps: Array.isArray(c.followUpSteps) ? (c.followUpSteps as FollowUpStep[]) : [],
     followUpStopOnReply: c.followUpStopOnReply !== false,
     leadCaptureEnabled: Boolean(c.leadCaptureEnabled),
-    leadCaptureType: c.leadCaptureType === "phone" ? "phone" : "email",
+    leadCaptureType: c.leadCaptureType === "phone" || c.leadCaptureType === "answer" ? c.leadCaptureType : "email",
     leadCapturePrompt: (c.leadCapturePrompt as string | null) ?? "",
     storyReplyTriggerEnabled: Boolean(c.storyReplyTriggerEnabled),
     storyMentionTriggerEnabled: Boolean(c.storyMentionTriggerEnabled),
@@ -77,6 +99,13 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     openingDmAttachments: attachmentsOf(c.openingDmAttachments),
     followUpAttachments: attachmentsOf(c.followUpAttachments),
     attachmentButtonLabel: (c.attachmentButtonLabel as string | null) ?? "",
+    liveCommentsEnabled: Boolean(c.liveCommentsEnabled),
+    refKey: (c.refKey as string | null) ?? "",
+    adTriggerEnabled: Boolean(c.adTriggerEnabled),
+    adIds: Array.isArray(c.adIds) ? (c.adIds as string[]) : [],
+    addTags: Array.isArray(c.addTags) ? (c.addTags as string[]) : [],
+    dmMessageVariants: Array.isArray(c.dmMessageVariants) ? (c.dmMessageVariants as string[]) : [],
+    dmCards: Array.isArray(c.dmCards) ? (c.dmCards as CardItem[]) : [],
   };
 }
 
@@ -110,8 +139,24 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
     followUpSteps: e.followUpSteps
       .map((s) => ({ delayMinutes: s.delayMinutes, message: s.message.trim(), attachments: s.attachments ?? [] }))
       .filter((s) => s.message),
+    refKey: e.refKey.trim(),
+    adIds: e.adIds.map((a) => a.trim()).filter(Boolean),
+    addTags: e.addTags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+    dmMessageVariants: e.dmMessageVariants.map((v) => v.trim()).filter(Boolean),
+    dmCards: e.dmCards
+      .map((c) => ({
+        title: c.title.trim(),
+        ...(c.subtitle?.trim() ? { subtitle: c.subtitle.trim() } : {}),
+        ...(c.imageUrl?.trim() ? { imageUrl: c.imageUrl.trim() } : {}),
+        ...(c.url?.trim() ? { url: c.url.trim() } : {}),
+        ...(c.buttonLabel?.trim() ? { buttonLabel: c.buttonLabel.trim() } : {}),
+      }))
+      .filter((c) => c.title),
   };
 }
+
+/** Comma-separated list, kept raw while typing; cleanExtras trims it. */
+const words = (text: string) => text.split(",");
 
 export default function CampaignExtrasPanel({
   value,
@@ -134,7 +179,7 @@ export default function CampaignExtrasPanel({
 
   return (
     <>
-      <Section title="Ask for their email or phone">
+      <Section title="Ask for their email, phone or an answer">
         <Row
           label="ask for it before sending the link"
           on={value.leadCaptureEnabled}
@@ -143,7 +188,7 @@ export default function CampaignExtrasPanel({
         {value.leadCaptureEnabled && (
           <div className="space-y-2">
             <div className="flex gap-2">
-              {(["email", "phone"] as const).map((k) => (
+              {(["email", "phone", "answer"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
@@ -155,7 +200,7 @@ export default function CampaignExtrasPanel({
                       : "border-border text-muted"
                   }`}
                 >
-                  {k === "email" ? "Email" : "Phone number"}
+                  {k === "email" ? "Email" : k === "phone" ? "Phone number" : "A question"}
                 </button>
               ))}
             </div>
@@ -165,18 +210,26 @@ export default function CampaignExtrasPanel({
               placeholder={
                 value.leadCaptureType === "email"
                   ? "Before I send it over, what's the best email for you? I'll send the link there too."
-                  : "Before I send it over, what's the best phone number for you?"
+                  : value.leadCaptureType === "phone"
+                    ? "Before I send it over, what's the best phone number for you?"
+                    : "Before I send it over, one quick question: what brings you here?"
               }
               rows={2}
               maxLength={640}
               className={`${inputClass} resize-none`}
             />
             <p className="text-xs text-muted">
-              We check what they type. If it isn&apos;t a real{" "}
-              {value.leadCaptureType === "email" ? "email" : "number"}, we ask once
-              more, then send the link anyway.
-              {value.leadCaptureType === "email" &&
-                " Emails also get the link by email. Find everyone on the Leads page."}
+              {value.leadCaptureType === "answer" ? (
+                "Whatever they answer is saved on the Leads page and in the contacts download, then they get the link."
+              ) : (
+                <>
+                  We check what they type. If it isn&apos;t a real{" "}
+                  {value.leadCaptureType === "email" ? "email" : "number"}, we ask once
+                  more, then send the link anyway.
+                  {value.leadCaptureType === "email" &&
+                    " Emails also get the link by email. Find everyone on the Leads page."}
+                </>
+              )}
             </p>
           </div>
         )}
@@ -302,6 +355,131 @@ export default function CampaignExtrasPanel({
               the total must stay under 23½ hours.
             </p>
           </div>
+        )}
+      </Section>
+
+      <Section title="A/B test the DM">
+        <p className="text-xs text-muted">
+          Each person gets the main DM or one of these, at random. The campaign page shows how
+          many got each version.
+        </p>
+        {value.dmMessageVariants.map((v, i) => (
+          <div key={i} className="space-y-1">
+            <textarea
+              value={v}
+              onChange={(e) =>
+                set({ dmMessageVariants: value.dmMessageVariants.map((x, idx) => (idx === i ? e.target.value : x)) })
+              }
+              placeholder="Another way to say the DM with the link"
+              rows={2}
+              maxLength={1000}
+              className={`${inputClass} resize-none`}
+              aria-label={`Version ${i + 2}`}
+            />
+            <button
+              type="button"
+              onClick={() => set({ dmMessageVariants: value.dmMessageVariants.filter((_, idx) => idx !== i) })}
+              className="rounded px-2 py-1 text-xs text-muted hover:text-error"
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        {value.dmMessageVariants.length < 4 && (
+          <button
+            type="button"
+            onClick={() => set({ dmMessageVariants: [...value.dmMessageVariants, ""] })}
+            className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+          >
+            + Add a version
+          </button>
+        )}
+      </Section>
+
+      <Section title="Cards after the link">
+        <p className="text-xs text-muted">
+          One card, or up to 10 people can swipe through: a picture, a title and a button.
+        </p>
+        {value.dmCards.map((c, i) => {
+          const setCard = (patch: Partial<CardItem>) =>
+            set({ dmCards: value.dmCards.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
+          return (
+            <div key={i} className="space-y-2 rounded-lg border border-border p-2">
+              <input value={c.title} onChange={(e) => setCard({ title: e.target.value })} placeholder="Title" maxLength={80} className={inputClass} aria-label={`Card ${i + 1} title`} />
+              <input value={c.subtitle ?? ""} onChange={(e) => setCard({ subtitle: e.target.value })} placeholder="A line under it" maxLength={80} className={inputClass} aria-label={`Card ${i + 1} subtitle`} />
+              <input value={c.imageUrl ?? ""} onChange={(e) => setCard({ imageUrl: e.target.value })} placeholder="Picture address (https://…)" className={inputClass} aria-label={`Card ${i + 1} picture`} />
+              <div className="flex gap-2">
+                <input value={c.url ?? ""} onChange={(e) => setCard({ url: e.target.value })} placeholder="Link (https://…)" className={inputClass} aria-label={`Card ${i + 1} link`} />
+                <input value={c.buttonLabel ?? ""} onChange={(e) => setCard({ buttonLabel: e.target.value })} placeholder="Button" maxLength={20} className={`${inputClass} max-w-[9rem]`} aria-label={`Card ${i + 1} button`} />
+              </div>
+              <button type="button" onClick={() => set({ dmCards: value.dmCards.filter((_, idx) => idx !== i) })} className="rounded px-2 py-1 text-xs text-muted hover:text-error">
+                Remove
+              </button>
+            </div>
+          );
+        })}
+        {value.dmCards.length < 10 && (
+          <button
+            type="button"
+            onClick={() => set({ dmCards: [...value.dmCards, { title: "" }] })}
+            className="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted hover:text-foreground"
+          >
+            + Add a card
+          </button>
+        )}
+      </Section>
+
+      <Section title="Tag who gets it">
+        <input
+          value={value.addTags.join(",")}
+          onChange={(e) => set({ addTags: words(e.target.value) })}
+          placeholder="fridge-sheet, holiday"
+          className={inputClass}
+          aria-label="Tags"
+        />
+        <p className="text-xs text-muted">
+          Everyone this campaign answers gets these tags. Send a broadcast to a tag, or download
+          the contacts with their tags and answers.
+        </p>
+      </Section>
+
+      <Section title="More ways to start it">
+        <Row
+          label="also reply to comments with these words during an Instagram Live"
+          on={value.liveCommentsEnabled}
+          onToggle={() => set({ liveCommentsEnabled: !value.liveCommentsEnabled })}
+        />
+        <label className="block text-xs text-muted">
+          A link that opens a chat and starts this campaign
+          <input
+            value={value.refKey}
+            onChange={(e) => set({ refKey: e.target.value.replace(/[^A-Za-z0-9_-]/g, "") })}
+            placeholder="fridge"
+            maxLength={64}
+            className={`${inputClass} mt-1`}
+            aria-label="Link name"
+          />
+        </label>
+        {value.refKey.trim() && (
+          <p className="text-xs text-muted">
+            Share ig.me/m/<span className="text-foreground">your_username</span>?ref={value.refKey.trim()} in a
+            bio, email or anywhere else. It works in the Instagram app for people who already have
+            a chat with you; for new people, set up ice breakers too (Instagram&apos;s rule).
+          </p>
+        )}
+        <Row
+          label="start it when someone messages you from a Click-to-Instagram ad"
+          on={value.adTriggerEnabled}
+          onToggle={() => set({ adTriggerEnabled: !value.adTriggerEnabled })}
+        />
+        {value.adTriggerEnabled && (
+          <input
+            value={value.adIds.join(",")}
+            onChange={(e) => set({ adIds: words(e.target.value) })}
+            placeholder="Ad ids from Ads Manager, comma-separated, or empty for every ad"
+            className={inputClass}
+            aria-label="Ad ids"
+          />
         )}
       </Section>
 

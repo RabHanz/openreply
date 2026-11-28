@@ -5,7 +5,9 @@ import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import {
   deleteIceBreakers,
+  deletePersistentMenu,
   getIceBreakers,
+  setPersistentMenu,
   MetaApiError,
   plainMetaError,
   setIceBreakers,
@@ -22,7 +24,20 @@ const iceBreakerSchema = z.object({
   answer: z.string().trim().min(1).max(1000),
 });
 
+// A menu item either answers in the chat or opens a link.
+const menuItemSchema = z
+  .object({
+    title: z.string().trim().min(1).max(30),
+    answer: z.string().trim().max(1000).optional(),
+    url: z.union([z.string().url(), z.literal("")]).optional(),
+  })
+  .refine((m) => Boolean(m.answer) !== Boolean(m.url), {
+    message: "Each menu item needs either an answer or a link",
+  });
+
 const patchSchema = z.object({
+  persistentMenu: z.array(menuItemSchema).max(5).optional(),
+  outgoingWebhookUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
   brandVoice: z.string().max(2000).nullable().optional(),
   smartProvider: z.enum(["gemini", "claude"]).optional(),
   smartDailyLimit: z.number().int().min(0).max(10000).optional(),
@@ -48,6 +63,8 @@ const SELECT = {
   welcomeMessageEnabled: true,
   welcomeMessage: true,
   iceBreakers: true,
+  persistentMenu: true,
+  outgoingWebhookUrl: true,
   leadEmailFromName: true,
   leadEmailLogoUrl: true,
   leadEmailColor: true,
@@ -112,7 +129,32 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
       { status: 400 }
     );
   }
-  const { iceBreakers, ...fields } = parsed.data;
+  const { iceBreakers, persistentMenu, ...fields } = parsed.data;
+
+  if (persistentMenu) {
+    try {
+      const token = decryptToken(account.accessToken);
+      if (persistentMenu.length === 0) await deletePersistentMenu(token, account.instagramId);
+      else
+        await setPersistentMenu(
+          token,
+          account.instagramId,
+          persistentMenu.map((m, i) =>
+            m.url
+              ? { type: "web_url" as const, title: m.title, url: m.url }
+              : { type: "postback" as const, title: m.title, payload: `menu:${i}` }
+          )
+        );
+    } catch (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Instagram did not accept the menu: ${plainMetaError(error, "unknown error")}`,
+        },
+        { status: 502 }
+      );
+    }
+  }
 
   // Instagram first: if it refuses the questions, nothing is saved half-way.
   if (iceBreakers) {
@@ -148,6 +190,8 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
       ...(fields.leadEmailLogoUrl === "" ? { leadEmailLogoUrl: null } : {}),
       ...(fields.leadEmailColor === "" ? { leadEmailColor: null } : {}),
       ...(iceBreakers ? { iceBreakers } : {}),
+      ...(persistentMenu ? { persistentMenu } : {}),
+      ...(fields.outgoingWebhookUrl === "" ? { outgoingWebhookUrl: null } : {}),
     },
     select: SELECT,
   });

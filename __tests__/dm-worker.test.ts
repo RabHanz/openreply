@@ -24,6 +24,8 @@ const {
   mockSendLeadEmail,
   mockSendQuickReplies,
   mockSendAttachment,
+  mockSendCards,
+  mockTagContact,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -77,7 +79,9 @@ const {
   mockSetAwaitingLead: vi.fn(async () => {}),
   mockSendLeadEmail: vi.fn(async () => {}),
   mockSendQuickReplies: vi.fn(async () => ({})),
-  mockSendAttachment: vi.fn(async () => ({})),
+  mockSendAttachment: vi.fn(async (..._args: unknown[]) => ({})),
+  mockSendCards: vi.fn(async (..._args: unknown[]) => ({})),
+  mockTagContact: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -95,6 +99,8 @@ vi.mock("@/lib/meta/client", () => ({
   sendCommentReply: vi.fn(),
   sendQuickReplies: mockSendQuickReplies,
   sendAttachment: mockSendAttachment,
+  sendCards: mockSendCards,
+  sendTypingOn: vi.fn(async () => ({})),
   MetaApiError: class MetaApiError extends Error {
     code: number;
     constructor(
@@ -144,6 +150,7 @@ vi.mock("@/lib/contacts", () => ({
   getLastInbound: mockGetLastInbound,
   getAwaitingLead: mockGetAwaitingLead,
   setAwaitingLead: mockSetAwaitingLead,
+  tagContact: mockTagContact,
 }));
 vi.mock("@/lib/email/lead-resource", () => ({ sendLeadEmail: mockSendLeadEmail }));
 
@@ -174,7 +181,7 @@ vi.mock("bullmq", () => {
   };
 });
 
-import { createDMWorker } from "../lib/queue/dm-worker";
+import { createDMWorker, pickVariant } from "../lib/queue/dm-worker";
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
 
@@ -1564,5 +1571,84 @@ describe("DM Worker — files (images, video, audio, PDF)", () => {
     mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, dmAttachments: [pdf, img] });
     await expect(getProcessor()(postback("reveal:auto_789"))).resolves.toBeUndefined();
     expect(mockSendAttachment).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("DM Worker — ManyChat parity: triggers, A/B, tags, cards, menu", () => {
+  const dmJob = (data: Record<string, unknown>) => ({
+    name: "process-message",
+    data: { instagramAccountId: "ig_456", messageId: "mid_p", messageText: "", senderId: "u1", ...data },
+    id: "j",
+    attemptsMade: 0,
+  });
+
+  it("looks only at Live campaigns for a Live comment", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([]);
+    await getProcessor()(createMockJob({ ...mockJobData, live: true }));
+    const where = mockPrisma.automation.findMany.mock.calls[0][0].where;
+    expect(where.liveCommentsEnabled).toBe(true);
+    expect(where.OR).toBeUndefined();
+  });
+
+  it("an ig.me ref link fires the campaign with that link name, without keywords", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, refKey: "fridge" }]);
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    await getProcessor()(dmJob({ kind: "referral", ref: "fridge" }));
+    expect(mockPrisma.automation.findMany.mock.calls[0][0].where.refKey).toBe("fridge");
+    expect(mockSendDirectMessage).toHaveBeenCalled();
+  });
+
+  it("an ad message matches ad campaigns, and falls back to keyword DMs when none", async () => {
+    mockPrisma.automation.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { ...mockAutomation, dmTriggerEnabled: true },
+    ]);
+    await getProcessor()(dmJob({ kind: "ad", adId: "123456789", messageText: "LINK" }));
+    const first = mockPrisma.automation.findMany.mock.calls[0][0].where;
+    expect(first.OR).toEqual(
+      expect.arrayContaining([{ adTriggerEnabled: true, adIds: { has: "123456789" } }])
+    );
+    expect(mockPrisma.automation.findMany.mock.calls[1][0].where.dmTriggerEnabled).toBe(true);
+    expect(mockSendDirectMessage).toHaveBeenCalled();
+  });
+
+  it("picks A/B versions evenly and logs which one went", async () => {
+    const a = { dmMessage: "main", dmMessageVariants: ["two", " ", "three"] };
+    expect(pickVariant(a, () => 0).automation.dmMessage).toBe("main");
+    expect(pickVariant(a, () => 0.5)).toMatchObject({ variant: 1, automation: { dmMessage: "two" } });
+    expect(pickVariant(a, () => 0.99)).toMatchObject({ variant: 2, automation: { dmMessage: "three" } });
+    expect(pickVariant({ dmMessage: "only" }, () => 0.99).variant).toBe(0);
+
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, dmMessageVariants: ["Version B {username}"] }]);
+    const spy = vi.spyOn(Math, "random").mockReturnValue(0.9);
+    await getProcessor()(createMockJob());
+    spy.mockRestore();
+    expect(mockSendPrivateReply).toHaveBeenCalledWith("decrypted_token", "ig_456", "comment_555", expect.stringContaining("Version B"));
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "SENT", variant: 1 }) })
+    );
+  });
+
+  it("tags the person once the DM went", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, name: "Fridge", addTags: ["fridge"] }]);
+    await getProcessor()(createMockJob());
+    expect(mockTagContact).toHaveBeenCalledWith("ig_account_row_1", "commenter_999", ["fridge"]);
+  });
+
+  it("sends cards after the link in an open conversation", async () => {
+    const cards = [{ title: "The sheet", imageUrl: "https://x.test/a.png", url: "https://x.test" }];
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, dmCards: cards });
+    await getProcessor()(createMockPostbackJob());
+    expect(mockSendCards).toHaveBeenCalledWith("decrypted_token", "ig_456", "commenter_999", cards);
+  });
+
+  it("answers a DM menu tap with its saved answer", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      accessToken: "enc",
+      persistentMenu: [{ title: "Prices", answer: "From $5." }],
+    });
+    await getProcessor()(
+      createMockPostbackJob({ instagramAccountId: "ig_456", userId: "u1", payload: "menu:0" })
+    );
+    expect(mockSendDirectMessage).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", "From $5.");
   });
 });
