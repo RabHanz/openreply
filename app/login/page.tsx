@@ -14,10 +14,13 @@ export default async function LoginPage({
     checkEmail?: string;
     callbackUrl?: string;
     template?: string;
+    error?: string;
   }>;
 }) {
   const params = await searchParams;
   const checkEmail = params.checkEmail === "1";
+  const refused = params.error === "AccessDenied";
+  const failed = Boolean(params.error) && !refused;
   const selectedTemplate = getCampaignTemplate(params.template);
   const templateCallbackUrl = selectedTemplate
     ? `/campaigns/new?template=${selectedTemplate.slug}`
@@ -37,12 +40,12 @@ export default async function LoginPage({
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <h1 className="text-2xl font-semibold text-foreground">
-            OpenReply
+            OpenReply · Meliura
           </h1>
           <p className="text-muted text-sm leading-relaxed mt-2">
             {selectedTemplate
               ? `Sign in to use the ${selectedTemplate.title} template.`
-              : "Sign in by email, then connect your Instagram professional account."}
+              : "Enter your email and we will send you a sign-in link. No password."}
           </p>
         </div>
 
@@ -57,6 +60,19 @@ export default async function LoginPage({
               <p className="mt-2 text-sm font-semibold text-foreground">
                 {selectedTemplate.title}
               </p>
+            </div>
+          )}
+
+          {refused && (
+            <div className="mb-5 rounded border border-warning/20 bg-warning/10 p-4 text-sm text-warning">
+              That email is not on the list for this OpenReply. Ask Rabee to add it, then try
+              again with the same address.
+            </div>
+          )}
+          {failed && (
+            <div className="mb-5 rounded border border-error/20 bg-error/10 p-4 text-sm text-error">
+              The sign-in link could not be sent or has expired. Enter your email again for a new
+              one.
             </div>
           )}
 
@@ -75,7 +91,7 @@ export default async function LoginPage({
                   htmlFor="email"
                   className="block text-sm font-medium text-foreground"
                 >
-                  Work email
+                  Your email
                 </label>
                 <input
                   id="email"
@@ -92,7 +108,7 @@ export default async function LoginPage({
                 type="submit"
                 className="w-full inline-flex items-center justify-center gap-2 rounded bg-accent px-6 py-3.5 text-sm font-semibold text-white shadow-indigo-500/25 transition-all hover:shadow-indigo-500/30"
               >
-                Email me a magic link
+                Send me a sign-in link
               </button>
             </form>
           )}
