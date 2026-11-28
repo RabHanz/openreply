@@ -26,7 +26,9 @@ const {
   mockSendAttachment,
   mockSendCards,
   mockTagContact,
+  mockSendCommentReply,
 } = vi.hoisted(() => ({
+  mockSendCommentReply: vi.fn(async (..._args: unknown[]) => ({ id: "r1" })),
   mockPrisma: {
     automation: {
       findMany: vi.fn(),
@@ -42,6 +44,7 @@ const {
       upsert: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
+      findMany: vi.fn(async () => [] as { publicReplyText: string }[]),
     },
     instagramAccount: {
       findUnique: vi.fn(),
@@ -100,7 +103,8 @@ vi.mock("@/lib/meta/client", () => ({
   sendDirectMessageWithButton: mockSendDirectMessageWithButton,
   sendDirectMessage: mockSendDirectMessage,
   sendDirectMessageWithLinkButton: mockSendDirectMessageWithLinkButton,
-  sendCommentReply: vi.fn(),
+  sendCommentReply: mockSendCommentReply,
+  getMediaInfo: vi.fn(async () => ({ caption: "The fridge sheet", permalink: "https://www.instagram.com/p/Df7rN5HI2Ii/" })),
   sendQuickReplies: mockSendQuickReplies,
   sendAttachment: mockSendAttachment,
   sendCards: mockSendCards,
@@ -157,6 +161,11 @@ vi.mock("@/lib/contacts", () => ({
   tagContact: mockTagContact,
 }));
 vi.mock("@/lib/integrations", () => ({ pushLead: vi.fn(async () => {}) }));
+const { mockWritePublicReply } = vi.hoisted(() => ({ mockWritePublicReply: vi.fn(async (): Promise<string | null> => null) }));
+vi.mock("@/lib/smart/public-reply", async (orig) => ({
+  ...(await orig<typeof import("../lib/smart/public-reply")>()),
+  writePublicReply: mockWritePublicReply,
+}));
 vi.mock("@/lib/email/lead-resource", () => ({ sendLeadEmail: mockSendLeadEmail }));
 
 vi.mock("@/lib/ops/worker-health", () => ({
@@ -1693,5 +1702,51 @@ describe("DM Worker — remove tags, start another campaign, default reply", () 
     mockPrisma.contact.findUnique.mockResolvedValueOnce({ lastDefaultReplyAt: new Date() });
     await getProcessor()(msg);
     expect(mockSendDirectMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("DM Worker — smart public replies", () => {
+  const withReply = {
+    ...mockAutomation,
+    publicReplyEnabled: true,
+    publicReplyMessages: ["Sent! Check your DMs", "In your inbox now"],
+    instagramAccount: { ...mockAutomation.instagramAccount, brandVoice: "calm" },
+  };
+
+  it("posts the model's reply and stores it so the post never gets it twice", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...withReply, smartPublicReplyEnabled: true }]);
+    mockPrisma.dmLog.findMany.mockResolvedValueOnce([{ publicReplyText: "Sent! Check your DMs" }]);
+    mockWritePublicReply.mockResolvedValueOnce("Sam, the fridge sheet is in your DMs.");
+    await getProcessor()(createMockJob());
+    expect(mockWritePublicReply).toHaveBeenCalledWith(
+      expect.objectContaining({ postTopic: "The fridge sheet", used: ["Sent! Check your DMs"], username: "commenter_user" })
+    );
+    expect(mockSendCommentReply).toHaveBeenCalledWith("decrypted_token", "comment_555", "Sam, the fridge sheet is in your DMs.");
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ publicReplyText: "Sam, the fridge sheet is in your DMs." }) })
+    );
+  });
+
+  it("falls back to an unused rotation message when the model gives nothing", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...withReply, smartPublicReplyEnabled: true }]);
+    mockPrisma.dmLog.findMany.mockResolvedValueOnce([{ publicReplyText: "Sent! Check your DMs" }]);
+    mockWritePublicReply.mockResolvedValueOnce(null);
+    await getProcessor()(createMockJob());
+    expect(mockSendCommentReply).toHaveBeenCalledWith("decrypted_token", "comment_555", "In your inbox now");
+  });
+});
+
+describe("DM Worker — posts the owner answers by hand", () => {
+  it("never answers a comment on an excluded post", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({ accessToken: "enc", excludedPostCodes: ["Df7rN5HI2Ii"], workspaceId: "workspace_123" });
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, matchAnyPost: true }]);
+    await getProcessor()(createMockJob());
+    expect(mockPrisma.automation.findMany).not.toHaveBeenCalled();
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+  it("answers on other posts as usual", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({ accessToken: "enc", excludedPostCodes: ["OtherCode1"], workspaceId: "workspace_123" });
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).toHaveBeenCalled();
   });
 });

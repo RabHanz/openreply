@@ -2,14 +2,19 @@
 ALTER TABLE "Automation" ADD COLUMN     "condition" JSONB,
 ADD COLUMN     "conditionElseMessage" TEXT,
 ADD COLUMN     "httpStepUrl" TEXT,
-ADD COLUMN     "httpStepField" TEXT;
+ADD COLUMN     "httpStepField" TEXT,
+ADD COLUMN     "smartPublicReplyEnabled" BOOLEAN NOT NULL DEFAULT false;
+
+-- AlterTable
+ALTER TABLE "DmLog" ADD COLUMN     "publicReplyText" TEXT;
 
 -- AlterTable
 ALTER TABLE "Contact" ADD COLUMN     "assignedToUserId" TEXT;
 
 -- AlterTable
 ALTER TABLE "InstagramAccount" ADD COLUMN     "capiDatasetId" TEXT,
-ADD COLUMN     "capiAccessToken" TEXT;
+ADD COLUMN     "capiAccessToken" TEXT,
+ADD COLUMN     "excludedPostCodes" TEXT[] DEFAULT ARRAY[]::TEXT[];
 
 -- AlterTable
 ALTER TABLE "Workspace" ADD COLUMN     "botFields" JSONB NOT NULL DEFAULT '{}',

@@ -51,6 +51,7 @@ export interface CampaignExtras {
   conditionElseMessage: string;
   httpStepUrl: string;
   httpStepField: string;
+  smartPublicReplyEnabled: boolean;
 }
 
 export interface CardItem {
@@ -90,6 +91,7 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   conditionElseMessage: "",
   httpStepUrl: "",
   httpStepField: "",
+  smartPublicReplyEnabled: false,
 };
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
@@ -123,6 +125,7 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     conditionElseMessage: (c.conditionElseMessage as string | null) ?? "",
     httpStepUrl: (c.httpStepUrl as string | null) ?? "",
     httpStepField: (c.httpStepField as string | null) ?? "",
+    smartPublicReplyEnabled: Boolean(c.smartPublicReplyEnabled),
   };
 }
 
@@ -627,6 +630,18 @@ export default function CampaignExtrasPanel({
             Every story mention gets your DM, whatever their story says.
           </p>
         )}
+      </Section>
+
+      <Section title="Public replies, written for each person">
+        <Row
+          label="write each public reply fresh: short, about the post, their first name when it's clear"
+          on={value.smartPublicReplyEnabled}
+          onToggle={() => set({ smartPublicReplyEnabled: !value.smartPublicReplyEnabled })}
+        />
+        <p className="text-xs text-muted">
+          Never the same words twice on a post. If the writer is unavailable, your public replies
+          above are used instead, unused ones first.
+        </p>
       </Section>
 
       <Section title="Smart replies">

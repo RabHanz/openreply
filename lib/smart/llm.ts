@@ -51,7 +51,7 @@ export function smartModelConfigured(): boolean {
   return geminiKeys().length > 0 || Boolean(process.env.ANTHROPIC_API_KEY);
 }
 
-async function callGemini(system: string, user: string, signal: AbortSignal) {
+async function callGemini(system: string, user: string, signal: AbortSignal, schema: object = GEMINI_SCHEMA) {
   const keys = geminiKeys();
   if (keys.length === 0) throw new SmartModelUnavailable("No Gemini key configured");
   const model = process.env.SMART_REPLY_GEMINI_MODEL || "gemini-3.6-flash";
@@ -70,7 +70,7 @@ async function callGemini(system: string, user: string, signal: AbortSignal) {
           contents: [{ role: "user", parts: [{ text: user }] }],
           generationConfig: {
             responseMimeType: "application/json",
-            responseSchema: GEMINI_SCHEMA,
+            responseSchema: schema,
             temperature: 0.9,
             // A comment reply needs little thought; keep it fast (5 s cap).
             thinkingConfig: { thinkingLevel: "low" },
@@ -126,6 +126,8 @@ export async function callSmartModel(opts: {
   system: string;
   user: string;
   schema: Record<string, unknown>;
+  /** Gemini's dialect of the answer's shape; the smart-reply decision when omitted. */
+  geminiSchema?: Record<string, unknown>;
   timeoutMs?: number;
 }): Promise<string> {
   const controller = new AbortController();
@@ -133,7 +135,7 @@ export async function callSmartModel(opts: {
   try {
     return opts.provider === "claude"
       ? await callClaude(opts.system, opts.user, opts.schema, controller.signal)
-      : await callGemini(opts.system, opts.user, controller.signal);
+      : await callGemini(opts.system, opts.user, controller.signal, opts.geminiSchema);
   } finally {
     clearTimeout(timer);
   }

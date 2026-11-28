@@ -18,6 +18,7 @@ import {
   TokenExpiredError,
   getUserFollowStatus,
   sendCommentReply,
+  getMediaInfo,
   sendDirectMessage,
   sendDirectMessageWithButton,
   sendDirectMessageWithLinkButton,
@@ -34,6 +35,56 @@ import {
 import { emitEvent } from "@/lib/outgoing-webhook";
 import { prepareForContact } from "@/lib/flow-steps";
 import { pushLead } from "@/lib/integrations";
+import { pickFallback, writePublicReply } from "@/lib/smart/public-reply";
+
+// Captions and permalinks change rarely; one read per post per worker process is enough.
+const mediaCache = new Map<string, { caption: string; permalink: string }>();
+async function mediaInfo(accessToken: string, mediaId: string) {
+  if (!mediaCache.has(mediaId)) {
+    const info = await getMediaInfo(accessToken, mediaId).catch(() => null);
+    if (!info) return { caption: "", permalink: "" }; // not cached: try again next comment
+    mediaCache.set(mediaId, info);
+  }
+  return mediaCache.get(mediaId)!;
+}
+const postTopic = async (accessToken: string, mediaId: string) => (await mediaInfo(accessToken, mediaId)).caption;
+
+/** The owner answers comments on these posts by hand; no campaign touches them. */
+export function isExcludedPost(permalink: string, codes: string[]): boolean {
+  return codes.some((code) => code && permalink.includes(`/${code}`));
+}
+
+/**
+ * The public reply for this comment: the smart-replies decision if there is
+ * one, else a model-written reply when the campaign asks for it, else the
+ * rotation, never repeating what this campaign already said on the post.
+ */
+async function choosePublicReply(
+  automation: { id: string; smartPublicReplyEnabled?: boolean | null; instagramAccount: { brandVoice?: string | null } },
+  pool: string[],
+  accessToken: string,
+  comment: { mediaId: string; commentText: string; commenterName?: string | null }
+): Promise<string | null> {
+  const used = (
+    await prisma.dmLog.findMany({
+      where: { automationId: automation.id, publicReplyText: { not: null } },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+      select: { publicReplyText: true },
+    })
+  ).map((r) => r.publicReplyText as string);
+  if (automation.smartPublicReplyEnabled) {
+    const written = await writePublicReply({
+      username: comment.commenterName,
+      commentText: comment.commentText,
+      postTopic: await postTopic(accessToken, comment.mediaId),
+      brandVoice: automation.instagramAccount.brandVoice,
+      used,
+    });
+    if (written) return written;
+  }
+  return pickFallback(pool, used);
+}
 import { attachmentsOf } from "@/lib/media";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
@@ -700,6 +751,17 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   // The owner is talking to this person by hand: stay out of it.
   if (await isAutomationPaused(instagramAccountId, commenterId)) return;
 
+  // Posts the owner answers by hand are never touched, whatever campaign would match.
+  const owner = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { accessToken: true, excludedPostCodes: true },
+  });
+  if (owner?.excludedPostCodes?.length && owner.accessToken) {
+    const { permalink } = await mediaInfo(decryptToken(owner.accessToken), mediaId);
+    if (isExcludedPost(permalink, owner.excludedPostCodes)) return;
+    if (!permalink) console.log(`[DM Worker] Could not read the permalink of ${mediaId}; exclusions not checked`);
+  }
+
   const automations = await prisma.automation.findMany({
     where: {
       // Match campaigns bound to this specific post, plus any-post campaigns.
@@ -891,7 +953,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       try {
         const chosen =
           smart?.publicReply ??
-          replyPool[Math.floor(Math.random() * replyPool.length)];
+          (await choosePublicReply(automation, replyPool, accessToken, { mediaId, commentText, commenterName }));
+        if (!chosen) throw new Error("No public reply to send");
         const publicReply = renderMessageWithTracking({
           message: chosen,
           commenterName,
@@ -902,7 +965,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           where: {
             automationId_commentId: { automationId: automation.id, commentId },
           },
-          data: { publicReplySentAt: new Date(), publicReplyError: null },
+          data: { publicReplySentAt: new Date(), publicReplyError: null, publicReplyText: publicReply },
         });
       } catch (error) {
         console.error(

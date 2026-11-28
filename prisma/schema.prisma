@@ -165,6 +165,8 @@ model InstagramAccount {
   /// Conversions API: the Meta dataset (pixel) id and its token (encrypted). Lead and Purchase events go there.
   capiDatasetId         String?
   capiAccessToken       String?
+  /// Posts (shortcodes, as in instagram.com/p/<code>) no campaign may answer: the owner replies there by hand.
+  excludedPostCodes     String[] @default([])
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -287,6 +289,9 @@ model Automation {
   publicReplyEnabled Boolean @default(false)
   publicReplyMessage String?
   publicReplyMessages String[] @default([])
+  // Write each public reply with the model: short, personal, about the post,
+  // never repeated on it. The messages above are the fallback.
+  smartPublicReplyEnabled Boolean @default(false)
   isActive       Boolean @default(true)
   wholeWordMatch Boolean @default(true)
   // Smart replies: read each comment, forgive typos, answer sentences and
@@ -424,6 +429,8 @@ model DmLog {
   // retries; a DM failure never blocks or re-posts the public reply.
   publicReplySentAt DateTime?
   publicReplyError  String?
+  /// What the public reply said, so a post never gets the same one twice.
+  publicReplyText   String?
   /// Which A/B version of the DM went (0 = the main one).
   variant           Int?
 

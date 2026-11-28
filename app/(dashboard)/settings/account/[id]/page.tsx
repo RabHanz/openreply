@@ -35,6 +35,7 @@ interface AccountSetup {
   defaultReplyMessage: string | null;
   capiDatasetId: string | null;
   capiConnected: boolean;
+  excludedPostCodes: string[];
   capiAccessToken?: string;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
@@ -348,6 +349,29 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
         <SaveButton
           {...saveProps("webhook")}
           onClick={() => void save("webhook", { outgoingWebhookUrl: draft.outgoingWebhookUrl?.trim() ?? "" })}
+        />
+      </Card>
+
+      <Card
+        title="Posts you answer yourself"
+        hint="No campaign replies to comments on these posts, even one set to any post. Paste the post's link or its code."
+      >
+        <input
+          value={draft.excludedPostCodes.join(", ")}
+          onChange={(e) => set({ excludedPostCodes: e.target.value.split(",") })}
+          placeholder="https://www.instagram.com/p/Df7rN5HI2Ii/"
+          className={input}
+          aria-label="Posts you answer yourself"
+        />
+        <SaveButton
+          {...saveProps("excluded")}
+          onClick={() =>
+            void save("excluded", {
+              excludedPostCodes: draft.excludedPostCodes
+                .map((v) => v.trim().match(/(?:\/(?:p|reel)\/)?([\w-]{5,20})\/?$/)?.[1] ?? "")
+                .filter(Boolean),
+            })
+          }
         />
       </Card>
 

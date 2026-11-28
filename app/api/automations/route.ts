@@ -47,6 +47,7 @@ const parityFields = {
     .optional(),
   conditionElseMessage: z.string().max(1000).nullable().optional(),
   httpStepUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
+  smartPublicReplyEnabled: z.boolean().optional(),
   httpStepField: z.string().trim().regex(/^[\w-]{0,40}$/).nullable().optional(),
 };
 const quickReply = z.object({
@@ -557,6 +558,7 @@ export async function POST(request: NextRequest) {
       conditionElseMessage: parsed.data.conditionElseMessage?.trim() || null,
       httpStepUrl: parsed.data.httpStepUrl || null,
       httpStepField: parsed.data.httpStepField || null,
+      smartPublicReplyEnabled: parsed.data.smartPublicReplyEnabled ?? false,
       workspaceId,
       instagramAccountId: instagramAccount.id,
       reportShareSlug: generateReportShareSlug(),

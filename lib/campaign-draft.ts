@@ -28,6 +28,20 @@ const DRAFT_SCHEMA = {
   required: ["name", "keywords", "dmMessage"],
 };
 
+const DRAFT_GEMINI_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    name: { type: "STRING" },
+    keywords: { type: "ARRAY", items: { type: "STRING" } },
+    dmMessage: { type: "STRING" },
+    publicReply: { type: "STRING" },
+    openingDmMessage: { type: "STRING" },
+    openingDmButtonLabel: { type: "STRING" },
+    trackedUrl: { type: "STRING" },
+  },
+  required: ["name", "keywords", "dmMessage"],
+};
+
 const draftShape = z.object({
   name: z.string().min(1),
   keywords: z.array(z.string()).min(1),
@@ -70,6 +84,7 @@ export async function draftCampaign(description: string, call = callSmartModel):
     system: DRAFT_SYSTEM,
     user: description,
     schema: DRAFT_SCHEMA,
+    geminiSchema: DRAFT_GEMINI_SCHEMA,
     timeoutMs: 20_000,
   });
   return parseDraft(raw, description);

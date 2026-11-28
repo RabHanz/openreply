@@ -421,6 +421,15 @@ export async function sendDirectMessageWithLinkButton(
   return handleResponse(response);
 }
 
+/** A post's caption and permalink: replies talk about the post, exclusions match its shortcode. */
+export async function getMediaInfo(accessToken: string, mediaId: string): Promise<{ caption: string; permalink: string }> {
+  const url = new URL(`${instagramGraphBase()}/${mediaId}`);
+  url.searchParams.set("fields", "caption,permalink");
+  const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
+  const data = await handleResponse<{ caption?: string; permalink?: string }>(response);
+  return { caption: data.caption ?? "", permalink: data.permalink ?? "" };
+}
+
 export async function sendCommentReply(
   accessToken: string,
   commentId: string,
