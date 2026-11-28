@@ -180,21 +180,21 @@ export default function CampaignExtrasPanel({
           className={inputClass}
         />
         {value.quickReplies.map((q, i) => (
-          <div key={i} className="flex flex-col gap-2 rounded-lg border border-border p-2 sm:flex-row">
+          <div key={i} className="space-y-2 rounded-lg border border-border p-2">
             <input
               value={q.title}
               onChange={(e) => setQuick(i, { title: e.target.value })}
               placeholder="Button"
               maxLength={20}
-              className={`${inputClass} sm:w-40`}
+              className={inputClass}
               aria-label={`Button ${i + 1}`}
             />
-            <input
-              value={q.reply}
+            <textarea
+              rows={2}
               onChange={(e) => setQuick(i, { reply: e.target.value })}
               placeholder="What they get when they tap it"
               maxLength={1000}
-              className={inputClass}
+              className={`${inputClass} resize-none`}
               aria-label={`Reply ${i + 1}`}
             />
             <button
