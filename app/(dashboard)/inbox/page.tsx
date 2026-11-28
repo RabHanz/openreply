@@ -6,8 +6,9 @@
  * Instagram DM conversations for the selected account, with live message
  * history and a reply composer. Messages are read from the Conversations API
  * (Meta only exposes the 20 most recent per thread) and refreshed by polling.
- * Sending is subject to Instagram's 24-hour messaging window — Meta's error is
- * surfaced verbatim when it applies.
+ * Sending is subject to Instagram's 24-hour messaging window: the thread shows
+ * how long is left, and the composer locks (and the server refuses) once it
+ * has closed.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,6 +16,11 @@ import AccountSelect, { type AccountOption } from "@/components/account-select";
 import { readCache, writeCache } from "@/lib/client-cache";
 import type { ConversationListItem } from "@/app/api/instagram/conversations/route";
 import type { ThreadMessage } from "@/app/api/instagram/conversations/[id]/route";
+import {
+  formatTimeLeft,
+  windowFromMessages,
+  type WindowState,
+} from "@/lib/messaging/window";
 
 const POLL_MS = 12_000;
 // Cached list/threads are shown instantly on revisit, then revalidated in the
@@ -57,6 +63,13 @@ export default function InboxPage() {
   const [sendError, setSendError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Re-render once a minute so the "time left" stays current between polls.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
 
@@ -203,9 +216,18 @@ export default function InboxPage() {
     setThreadLoading(!cached.data);
   }
 
+  const replyWindow: WindowState | null =
+    active && !(threadLoading && messages.length === 0)
+      ? windowFromMessages(
+          messages.filter((m) => !m.id.startsWith("optimistic-")),
+          now
+        )
+      : null;
+  const windowClosed = replyWindow ? !replyWindow.open : false;
+
   async function handleSend() {
     const text = draft.trim();
-    if (!text || !active?.contact.id || sending) return;
+    if (!text || !active?.contact.id || sending || windowClosed) return;
     setSending(true);
     setSendError(null);
 
@@ -226,6 +248,7 @@ export default function InboxPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           instagramAccountId: selectedAccountId,
+          conversationId: active.id,
           recipientId: active.contact.id,
           text,
         }),
@@ -379,6 +402,18 @@ export default function InboxPage() {
               </div>
 
               <div className="shrink-0 border-t border-border p-3">
+                {replyWindow && (
+                  <p
+                    className={`mb-2 text-xs ${
+                      replyWindow.open ? "text-muted" : "text-error"
+                    }`}
+                    data-testid="reply-window"
+                  >
+                    {replyWindow.open
+                      ? `You can reply for ${formatTimeLeft(replyWindow.msLeft)} more. Instagram allows replies up to 24 hours after their last message.`
+                      : "You can't reply right now. Instagram allows replies only within 24 hours of their last message. You can reply as soon as they write again."}
+                  </p>
+                )}
                 {sendError && (
                   <p className="mb-2 text-xs text-error">{sendError}</p>
                 )}
@@ -388,13 +423,18 @@ export default function InboxPage() {
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={handleKeyDown}
                     rows={1}
-                    placeholder="Write a reply…  (Enter to send, Shift+Enter for a new line)"
-                    className="max-h-32 min-h-[40px] flex-1 resize-none rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
+                    disabled={windowClosed}
+                    placeholder={
+                      windowClosed
+                        ? "Waiting for them to write again"
+                        : "Write a reply…  (Enter to send, Shift+Enter for a new line)"
+                    }
+                    className="max-h-32 min-h-[40px] flex-1 resize-none rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => void handleSend()}
-                    disabled={sending || !draft.trim()}
+                    disabled={sending || !draft.trim() || windowClosed}
                     className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
                   >
                     {sending ? "Sending…" : "Send"}

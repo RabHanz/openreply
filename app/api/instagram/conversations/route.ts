@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import {
+  getConversationMessages,
   getConversations,
   sendDirectMessage,
   MetaApiError,
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
+import { windowFromMessages } from "@/lib/messaging/window";
 
 export interface ConversationListItem {
   id: string;
@@ -103,7 +105,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { instagramAccountId?: string; recipientId?: string; text?: string };
+  let body: {
+    instagramAccountId?: string;
+    conversationId?: string;
+    recipientId?: string;
+    text?: string;
+  };
   try {
     body = await request.json();
   } catch {
@@ -114,9 +121,9 @@ export async function POST(request: NextRequest) {
   }
 
   const text = body.text?.trim();
-  if (!body.recipientId || !text) {
+  if (!body.recipientId || !body.conversationId || !text) {
     return NextResponse.json(
-      { success: false, error: "A recipient and message are required." },
+      { success: false, error: "A conversation and message are required." },
       { status: 400 }
     );
   }
@@ -134,6 +141,38 @@ export async function POST(request: NextRequest) {
 
   try {
     const accessToken = decryptToken(account.accessToken);
+
+    // Check the 24-hour window ourselves, from the thread itself, so a closed
+    // window is refused with a plain reason instead of Meta's error text. The
+    // recipient must also be in this conversation, so a stale or forged id
+    // cannot reach someone else.
+    const thread = (
+      await getConversationMessages(accessToken, body.conversationId)
+    ).map((m) => ({
+      fromId: m.from?.id ?? null,
+      fromMe: m.from?.id === account.instagramId,
+      createdTime: m.created_time ?? null,
+    }));
+    const replyWindow = windowFromMessages(thread);
+    if (!replyWindow.open) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "The reply window is closed. Instagram lets you reply only within 24 hours of their last message. You can reply as soon as they write again.",
+          data: { window: replyWindow },
+        },
+        { status: 409 }
+      );
+    }
+
+    if (!thread.some((m) => m.fromId === body.recipientId)) {
+      return NextResponse.json(
+        { success: false, error: "That person is not in this conversation." },
+        { status: 400 }
+      );
+    }
+
     const result = await sendDirectMessage(
       accessToken,
       account.instagramId,

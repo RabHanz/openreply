@@ -3,6 +3,7 @@ import { getCurrentWorkspaceId } from "@/lib/auth";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { getConversationMessages, MetaApiError } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
+import { windowFromMessages, type WindowState } from "@/lib/messaging/window";
 
 export interface ThreadMessage {
   id: string;
@@ -14,6 +15,8 @@ export interface ThreadMessage {
 
 export interface ThreadResponse {
   messages: ThreadMessage[];
+  /** Whether a reply can be sent now (Instagram's 24-hour rule). */
+  window: WindowState;
 }
 
 type RouteProps = { params: Promise<{ id: string }> };
@@ -56,7 +59,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
       }))
       .reverse();
 
-    const data: ThreadResponse = { messages };
+    const data: ThreadResponse = { messages, window: windowFromMessages(messages) };
     return NextResponse.json({ success: true, data });
   } catch (err) {
     console.error("[Conversation Messages] Error:", err);
