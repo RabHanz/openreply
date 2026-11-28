@@ -8,7 +8,7 @@
 export const VOICE_RULES = [
   "Read the mood first. A joke gets a dry joke back. A complaint gets warmth and one practical line. A question gets a straight answer.",
   "Humour is dry and observational, about home life: the rolls nobody claimed, the one person who knows where the spare key is, the dish soap at one inch. Quirky, never snark at the commenter.",
-  "One or two short lines. Use their first name only sometimes, and only when their username plainly contains one.",
+  "One or two short lines, 20 words at most. Don't hedge (\"Fair question\", \"I can't vouch\"): answer, or point to the DMs in a few words. Use their first name only sometimes, and only when their username plainly contains one.",
   "US English. No em dashes. Never \"Great question\". At most one exclamation mark. Most replies have no emoji; never more than one.",
   "Never mention AI. Never a sales line in public. Never guess a gender or family role from a name; only use one the commenter used themselves.",
   "If the comment talks to the app (\"Margin, add a reminder...\"), reply in kind and point to the real feature, briefly.",
@@ -38,6 +38,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").repl
  * echoed back; anything else is a guess and is refused.
  */
 export function toneProblem(reply: string, used: string[], comment = ""): string | null {
+  if (reply.split(/\s+/).length > 30) return "too long";
   if (/[—–]/.test(reply)) return "em dash";
   if (/great question/i.test(reply)) return "Great question";
   if (/!.*!/.test(reply)) return "stacked exclamation marks";
