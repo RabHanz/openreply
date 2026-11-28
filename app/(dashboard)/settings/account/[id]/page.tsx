@@ -36,6 +36,7 @@ interface AccountSetup {
   capiDatasetId: string | null;
   capiConnected: boolean;
   excludedPostCodes: string[];
+  smartDmAnswersEnabled: boolean;
   capiAccessToken?: string;
   leadEmailFromName: string | null;
   leadEmailLogoUrl: string | null;
@@ -199,6 +200,23 @@ export default function AccountSetupPage({ params }: { params: Promise<{ id: str
         <SaveButton
           {...saveProps("default")}
           onClick={() => void save("default", { defaultReplyMessage: draft.defaultReplyMessage?.trim() || null })}
+        />
+      </Card>
+
+      <Card
+        title="Answer questions in the DMs"
+        hint="When someone asks a question no campaign answers, reply from what you wrote under How you sound, and stay quiet when that doesn't cover it. Every decision is logged on the Diagnostics page."
+      >
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+          <span className="text-sm text-foreground">answer DM questions</span>
+          <Toggle
+            on={draft.smartDmAnswersEnabled}
+            onToggle={() => set({ smartDmAnswersEnabled: !draft.smartDmAnswersEnabled })}
+          />
+        </div>
+        <SaveButton
+          {...saveProps("dmanswers")}
+          onClick={() => void save("dmanswers", { smartDmAnswersEnabled: draft.smartDmAnswersEnabled })}
         />
       </Card>
 

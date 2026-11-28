@@ -1750,3 +1750,44 @@ describe("DM Worker — posts the owner answers by hand", () => {
     expect(mockSendPrivateReply).toHaveBeenCalled();
   });
 });
+
+describe("DM Worker — account-wide engagement and the 429 queue", () => {
+  const engagement = { ...mockAutomation, id: "auto_engage", keywords: [], smartRepliesEnabled: true, matchAnyPost: true, smartApprovalFirstN: 0 };
+
+  it("stays quiet on a comment a keyword campaign already answered", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([engagement, mockAutomation]);
+    await getProcessor()(createMockJob());
+    expect(mockDecideSmartReply).not.toHaveBeenCalled();
+    expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues a non-keyword comment for 15 minutes when every Gemini key is out", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([engagement]);
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    mockPrisma.smartReply.findUnique.mockResolvedValue(null);
+    mockDecideSmartReply.mockResolvedValue({
+      category: "chat", ignore: true, sendResource: false, publicReply: null, dmOpener: null,
+      source: "fallback", note: "model unavailable: No Gemini key answered (last status 429)", matchedKeyword: null, provider: null,
+    });
+    await getProcessor()({ ...createMockJob({ ...mockJobData, commentText: "this is literally me every wednesday" }), timestamp: Date.now() } as never);
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "process-comment",
+      expect.objectContaining({ smartRetry: 1, firstSeenAt: expect.any(String) }),
+      expect.objectContaining({ delay: 15 * 60_000, jobId: "comment_retry_comment_555_1" })
+    );
+    expect(mockPrisma.smartReply.create).not.toHaveBeenCalled();
+    expect(mockSendCommentReply).not.toHaveBeenCalled();
+  });
+
+  it("gives up once the comment is about 6 hours old", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([engagement]);
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    mockPrisma.smartReply.findUnique.mockResolvedValue(null);
+    mockDecideSmartReply.mockResolvedValue({
+      category: "chat", ignore: true, sendResource: false, publicReply: null, dmOpener: null,
+      source: "fallback", note: "model unavailable: 429", matchedKeyword: null, provider: null,
+    });
+    await getProcessor()(createMockJob({ ...mockJobData, firstSeenAt: new Date(Date.now() - 6 * 3600_000).toISOString() }));
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+  });
+});

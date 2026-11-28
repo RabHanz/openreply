@@ -38,6 +38,7 @@ const menuItemSchema = z
 const patchSchema = z.object({
   persistentMenu: z.array(menuItemSchema).max(5).optional(),
   defaultReplyMessage: z.string().max(1000).nullable().optional(),
+  smartDmAnswersEnabled: z.boolean().optional(),
   capiDatasetId: z.union([z.string().regex(/^\d{5,30}$/, "The dataset id is a number from Events Manager"), z.literal("")]).nullable().optional(),
   capiAccessToken: z.string().max(500).nullable().optional(),
   excludedPostCodes: z.array(z.string().trim().regex(/^[\w-]{5,20}$/, "Use the code from the post's link")).max(50).optional(),
@@ -73,6 +74,7 @@ const SELECT = {
   capiDatasetId: true,
   capiAccessToken: true,
   excludedPostCodes: true,
+  smartDmAnswersEnabled: true,
   leadEmailFromName: true,
   leadEmailLogoUrl: true,
   leadEmailColor: true,

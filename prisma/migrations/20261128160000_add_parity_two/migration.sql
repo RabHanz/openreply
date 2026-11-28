@@ -14,7 +14,8 @@ ALTER TABLE "Contact" ADD COLUMN     "assignedToUserId" TEXT;
 -- AlterTable
 ALTER TABLE "InstagramAccount" ADD COLUMN     "capiDatasetId" TEXT,
 ADD COLUMN     "capiAccessToken" TEXT,
-ADD COLUMN     "excludedPostCodes" TEXT[] DEFAULT ARRAY[]::TEXT[];
+ADD COLUMN     "excludedPostCodes" TEXT[] DEFAULT ARRAY[]::TEXT[],
+ADD COLUMN     "smartDmAnswersEnabled" BOOLEAN NOT NULL DEFAULT false;
 
 -- AlterTable
 ALTER TABLE "Workspace" ADD COLUMN     "botFields" JSONB NOT NULL DEFAULT '{}',

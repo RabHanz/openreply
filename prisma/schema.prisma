@@ -167,6 +167,8 @@ model InstagramAccount {
   capiAccessToken       String?
   /// Posts (shortcodes, as in instagram.com/p/<code>) no campaign may answer: the owner replies there by hand.
   excludedPostCodes     String[] @default([])
+  /// Answer questions in the DMs that no campaign answers, from brandVoice only.
+  smartDmAnswersEnabled Boolean  @default(false)
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

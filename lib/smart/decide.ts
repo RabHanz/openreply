@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { z } from "zod";
 import { fuzzyKeywordMatch } from "./fuzzy";
+import { toneProblem, VOICE_RULES } from "./voice";
 import {
   callSmartModel,
   resolveProvider,
@@ -93,9 +94,11 @@ function wordCount(text: string): number {
 
 const URL_LIKE = /(https?:\/\/|www\.|\b[\w-]+\.(com|net|org|io|app|co|me|ly)\b)/i;
 
-function cleanLine(text: string | null | undefined, recent: string[]): string | null {
+function cleanLine(text: string | null | undefined, recent: string[], comment = ""): string | null {
   const t = text?.trim().replace(/\s+/g, " ");
   if (!t || t.length > 300 || URL_LIKE.test(t)) return null;
+  // The voice rules are enforced, not only asked for: a reply that breaks one is not posted.
+  if (toneProblem(t, recent, comment)) return null;
   // Never post the same words twice: a repeat falls back to the templates.
   if (recent.some((r) => norm(r) === norm(t))) return null;
   return t;
@@ -106,7 +109,8 @@ export function buildPrompt(input: SmartInput, keywordFound: boolean) {
     "You reply to Instagram comments for a brand, as a real person on its team would.",
     "Classify the comment and write a short public reply and a short DM opener.",
     "Categories: keyword_in_sentence (asks for the resource in a sentence), question (a real question), gaming (playing with or mocking the keyword to look clever, still wants it), chat (a normal comment), spam (bots, promo, gibberish), abusive (insults, hate).",
-    "publicReply: one or two short sentences, warm and specific to what they wrote, no hashtags, no links, at most one emoji. If the resource is being sent, say it is in their DMs in your own words. For gaming, be witty and good-natured.",
+    "publicReply: specific to what they wrote, no hashtags, no links. If the resource is being sent, say it is in their DMs in your own words. For gaming, be witty and good-natured.",
+    VOICE_RULES,
     "dmOpener: one short friendly line that starts the DM, specific to their comment, no links.",
     "Only say something is in their DMs when keywordFound is true or the category is keyword_in_sentence or gaming. For a question or chat, answer in the reply itself.",
     "Never state prices, features, dates or other facts that are not written under 'Who we are'. If you don't know, say so warmly and invite them to send a DM.",
@@ -238,11 +242,12 @@ export async function decideSmartReply(
 
   // The resource goes to anyone who asked for it in any form, including
   // someone gaming the keyword (the Director's rule, 17 Nov 2026).
+  // A campaign with no keywords (the account-wide engagement one) only talks; it never DMs.
   const sendResource =
-    fuzzy.matched || category === "keyword_in_sentence" || category === "gaming";
+    input.keywords.length > 0 && (fuzzy.matched || category === "keyword_in_sentence" || category === "gaming");
   // A cached answer was already posted once: reuse the classification only.
   const recent = source === "cache" ? [...input.recentReplies, output.publicReply ?? ""] : input.recentReplies;
-  const publicReply = cleanLine(output.publicReply, recent);
+  const publicReply = cleanLine(output.publicReply, recent, input.commentText);
   return {
     ...base,
     provider,

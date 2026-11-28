@@ -36,6 +36,7 @@ import { emitEvent } from "@/lib/outgoing-webhook";
 import { prepareForContact } from "@/lib/flow-steps";
 import { pushLead } from "@/lib/integrations";
 import { pickFallback, writePublicReply } from "@/lib/smart/public-reply";
+import { answerDm } from "@/lib/smart/dm-answer";
 
 // Captions and permalinks change rarely; one read per post per worker process is enough.
 const mediaCache = new Map<string, { caption: string; permalink: string }>();
@@ -48,6 +49,29 @@ async function mediaInfo(accessToken: string, mediaId: string) {
   return mediaCache.get(mediaId)!;
 }
 const postTopic = async (accessToken: string, mediaId: string) => (await mediaInfo(accessToken, mediaId)).caption;
+
+/** Smart replies on every comment, no keywords: talks in public, never DMs. */
+export function isEngagement(a: { keywords: string[]; smartRepliesEnabled: boolean; matchAnyWord: boolean }): boolean {
+  return a.keywords.length === 0 && a.smartRepliesEnabled && !a.matchAnyWord;
+}
+
+const SMART_RETRY_MS = 15 * 60_000;
+const SMART_RETRY_MAX_AGE_MS = 6 * 3600_000;
+
+/** Try the comment again in 15 minutes, while it is under about 6 hours old. */
+async function scheduleSmartRetry(job: Job<ProcessCommentJob>): Promise<void> {
+  const firstSeenAt = job.data.firstSeenAt ?? new Date(job.timestamp || Date.now()).toISOString();
+  if (Date.now() + SMART_RETRY_MS - new Date(firstSeenAt).getTime() > SMART_RETRY_MAX_AGE_MS) {
+    console.log(`[DM Worker] Smart reply dropped for ${job.data.commentId}: no model for 6 hours`);
+    return;
+  }
+  const attempt = (job.data.smartRetry ?? 0) + 1;
+  await getDMQueue().add(
+    "process-comment",
+    { ...job.data, smartRetry: attempt, firstSeenAt },
+    { delay: SMART_RETRY_MS, jobId: `comment_retry_${job.data.commentId}_${attempt}` }
+  );
+}
 
 /** The owner answers comments on these posts by hand; no campaign touches them. */
 export function isExcludedPost(permalink: string, codes: string[]): boolean {
@@ -647,7 +671,7 @@ type SmartAutomation = {
 async function resolveSmartDecision(
   automation: SmartAutomation,
   comment: ProcessCommentJob
-): Promise<SmartDecision | null> {
+): Promise<SmartDecision | null | "retry"> {
   const key = {
     automationId_commentId: {
       automationId: automation.id,
@@ -694,6 +718,12 @@ async function resolveSmartDecision(
     },
     redisSmartStore
   );
+
+  // Every Gemini key is out (429s): a comment with no keyword gets nothing
+  // canned. Nothing is recorded, so the retry asks the model afresh.
+  if (decision.source === "fallback" && decision.note?.startsWith("model unavailable") && !decision.sendResource) {
+    return "retry";
+  }
 
   // Only words the model wrote need a human's yes; the keyword-alone and
   // fallback paths are the campaign's own approved templates.
@@ -798,7 +828,13 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     orderBy: { createdAt: "asc" },
   });
 
+  // The account-wide engagement campaign (smart replies, no keywords) goes last
+  // and stays quiet on a comment another campaign already answered.
+  automations.sort((a, b) => Number(isEngagement(a)) - Number(isEngagement(b)));
+  let handled = false;
+
   for (const campaign of automations) {
+    if (handled && isEngagement(campaign)) continue;
     const { automation: picked, variant } = pickVariant(campaign);
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = picked.matchAnyWord
@@ -813,12 +849,18 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // keyword hits; without them, no keyword means no action, as before.
     let smart: SmartDecision | null = null;
     if (picked.smartRepliesEnabled && !picked.matchAnyWord) {
-      smart = await resolveSmartDecision(picked, job.data);
+      const resolved = await resolveSmartDecision(picked, job.data);
+      if (resolved === "retry") {
+        await scheduleSmartRetry(job);
+        continue;
+      }
+      smart = resolved;
       if (!smart) continue;
       if (smart.matchedKeyword) matchResult.matchedKeyword = smart.matchedKeyword;
     } else if (!matchResult.matched) {
       continue;
     }
+    handled = true;
 
     // Condition, HTTP step and {field.x}/{bot.x} for this person.
     const automation = await prepareForContact(picked, commenterId);
@@ -1383,6 +1425,35 @@ async function sendWelcome(instagramAccountId: string, userId: string): Promise<
     );
   } catch (error) {
     console.log("[DM Worker] Welcome message not sent:", formatError(error));
+  }
+}
+
+/** A question in the DMs no campaign answered: answer it from what the account says about itself. */
+async function sendSmartDmAnswer(instagramAccountId: string, userId: string, text: string): Promise<boolean> {
+  const account = await prisma.instagramAccount.findUnique({
+    where: { instagramId: instagramAccountId },
+    select: { accessToken: true, brandVoice: true, smartDmAnswersEnabled: true, workspaceId: true },
+  });
+  if (!account?.smartDmAnswersEnabled || !account.accessToken) return false;
+  const answer = await answerDm({ text, brandVoice: account.brandVoice, recent: [] });
+  // Every decision is logged, answered or not.
+  await prisma.operationalEvent
+    .create({
+      data: {
+        workspaceId: account.workspaceId,
+        source: "WORKER",
+        message: answer ? "DM question answered" : "DM question left for the default reply",
+        payload: { instagramAccountId, userId, question: text.slice(0, 500), answer },
+      },
+    })
+    .catch(() => undefined);
+  if (!answer) return false;
+  try {
+    await sendDirectMessage(decryptToken(account.accessToken), instagramAccountId, userId, answer);
+    return true;
+  } catch (error) {
+    console.log("[DM Worker] DM answer not sent:", formatError(error));
+    return false;
   }
 }
 
@@ -2047,6 +2118,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   }
 
   if (!answered && kind === "dm" && !job.data.quickReplyPayload) {
+    if (await sendSmartDmAnswer(instagramAccountId, senderId, messageText)) return;
     if (firstContact) await sendWelcome(instagramAccountId, senderId);
     else await sendDefaultReply(instagramAccountId, senderId);
   }

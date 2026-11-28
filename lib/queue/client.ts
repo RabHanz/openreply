@@ -38,6 +38,10 @@ export interface ProcessCommentJob {
   source?: CommentSource;
   // A comment during an Instagram Live (webhook field live_comments).
   live?: boolean;
+  // Smart replies waiting for a Gemini key: which retry this is, and when the
+  // comment was first seen (retries stop about 6 hours after).
+  smartRetry?: number;
+  firstSeenAt?: string;
 }
 
 // Delivered when a user taps an opening DM's button — carries the reveal target.
