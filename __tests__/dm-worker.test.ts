@@ -23,6 +23,7 @@ const {
   mockSetAwaitingLead,
   mockSendLeadEmail,
   mockSendQuickReplies,
+  mockSendAttachment,
 } = vi.hoisted(() => ({
   mockPrisma: {
     automation: {
@@ -76,6 +77,7 @@ const {
   mockSetAwaitingLead: vi.fn(async () => {}),
   mockSendLeadEmail: vi.fn(async () => {}),
   mockSendQuickReplies: vi.fn(async () => ({})),
+  mockSendAttachment: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/db/client", () => ({
@@ -92,6 +94,7 @@ vi.mock("@/lib/meta/client", () => ({
   sendDirectMessageWithLinkButton: mockSendDirectMessageWithLinkButton,
   sendCommentReply: vi.fn(),
   sendQuickReplies: mockSendQuickReplies,
+  sendAttachment: mockSendAttachment,
   MetaApiError: class MetaApiError extends Error {
     code: number;
     constructor(
@@ -1456,5 +1459,110 @@ describe("DM Worker — quick replies, follow-up sequences, lead capture", () =>
     await getProcessor()(dm({ messageText: "still no" }));
     expect(mockSendDirectMessageWithLinkButton).toHaveBeenCalled();
     expect(mockPrisma.lead.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("DM Worker — files (images, video, audio, PDF)", () => {
+  const pdf = { type: "file", url: "https://or.test/m/tok/sheet.pdf", name: "sheet.pdf" };
+  const img = { type: "image", url: "https://or.test/m/tok2/a.png" };
+  const postback = (payload: string) =>
+    createMockPostbackJob({ instagramAccountId: "ig_456", userId: "commenter_999", payload });
+
+  it("puts a files button on a comment's private reply, since it can carry text only", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...mockAutomation, dmAttachments: [pdf], attachmentButtonLabel: "Send the PDF" },
+    ]);
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockSendPrivateReplyWithButton).toHaveBeenCalledWith(
+      "decrypted_token", "ig_456", "comment_555", expect.stringContaining("Here is the link"), "Send the PDF", "files:auto_789"
+    );
+    expect(mockSendAttachment).not.toHaveBeenCalled();
+  });
+
+  it("keeps the link buttons and adds the files button as the last of three", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        dmAttachments: [pdf],
+        trackedLinks: [
+          { slug: "a", label: "One", destinationUrl: "https://x.test/1" },
+          { slug: "b", label: "Two", destinationUrl: "https://x.test/2" },
+          { slug: "c", label: "Three", destinationUrl: "https://x.test/3" },
+        ],
+      },
+    ]);
+    await getProcessor()(createMockJob());
+    const buttons = mockSendPrivateReplyWithLinkButton.mock.calls[0][4];
+    expect(buttons).toHaveLength(3);
+    expect(buttons[2]).toEqual({ title: "Send it here", payload: "files:auto_789" });
+  });
+
+  it("sends the files when the button is tapped", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, dmAttachments: [pdf, img] });
+    await getProcessor()(postback("files:auto_789"));
+    expect(mockSendAttachment).toHaveBeenCalledWith("decrypted_token", "ig_456", "commenter_999", pdf);
+    expect(mockSendAttachment).toHaveBeenCalledWith("decrypted_token", "ig_456", "commenter_999", img);
+    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ status: "SENT", commentId: "files:commenter_999" }) })
+    );
+  });
+
+  it("does not send files from a read fallback, which has no open window", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, dmAttachments: [pdf] });
+    await getProcessor()(
+      createMockPostbackJob({ instagramAccountId: "ig_456", userId: "commenter_999", payload: "files:auto_789", fallback: true })
+    );
+    expect(mockSendAttachment).not.toHaveBeenCalled();
+  });
+
+  it("sends the opening DM's files and the link's files after the opening button tap", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...mockAutomation,
+      openingDmAttachments: [img],
+      dmAttachments: [pdf],
+    });
+    await getProcessor()(postback("reveal:auto_789"));
+    expect(mockSendAttachment.mock.calls.map((c) => c[3])).toEqual([img, pdf]);
+    expect(mockSendDirectMessage).toHaveBeenCalled();
+  });
+
+  it("sends files straight away in a DM, where the conversation is already open", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, dmTriggerEnabled: true, dmAttachments: [pdf] }]);
+    await getProcessor()({
+      name: "process-message",
+      data: { instagramAccountId: "ig_456", messageId: "mid_f", messageText: "LINK", senderId: "u1" },
+      id: "j",
+      attemptsMade: 0,
+    });
+    expect(mockSendAttachment).toHaveBeenCalledWith("decrypted_token", "ig_456", "u1", pdf);
+  });
+
+  it("sends a follow-up step's files after its text", async () => {
+    mockGetLastInbound.mockResolvedValue(new Date(Date.now() - 2 * 3600_000));
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...mockAutomation,
+      followUpEnabled: true,
+      followUpMessage: "Did it help?",
+      followUpAttachments: [img],
+      followUpSteps: [{ delayMinutes: 5, message: "Here's the next one", attachments: [pdf] }],
+      followUpStopOnReply: true,
+    });
+    const job = (step: number) => ({
+      name: "process-followup",
+      data: { instagramAccountId: "ig_456", userId: "u1", automationId: "auto_789", step, sentAfter: new Date(Date.now() - 3600_000).toISOString() },
+      id: "f",
+      attemptsMade: 0,
+    });
+    await getProcessor()(job(0));
+    await getProcessor()(job(1));
+    expect(mockSendAttachment.mock.calls.map((c) => c[3])).toEqual([img, pdf]);
+  });
+
+  it("a file that fails does not fail the message that already went", async () => {
+    mockSendAttachment.mockRejectedValueOnce(new Error("bad url"));
+    mockPrisma.automation.findFirst.mockResolvedValue({ ...mockAutomation, dmAttachments: [pdf, img] });
+    await expect(getProcessor()(postback("reveal:auto_789"))).resolves.toBeUndefined();
+    expect(mockSendAttachment).toHaveBeenCalledTimes(2);
   });
 });

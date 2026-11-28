@@ -61,6 +61,7 @@
  * gap is visible in the response rather than only in this comment.
  */
 import { z } from "zod";
+import { attachmentListSchema, type Attachment } from "@/lib/media";
 import { foldDiacritics, stripSpecialCharacters } from "@/lib/utils/keyword-matcher";
 import { RATE_LIMIT_MAX } from "@/lib/utils/rate-limiter";
 
@@ -89,6 +90,9 @@ export const captureFlowBodySchema = z
     reply_text: z.string().min(1).max(REPLY_TEXT_MAX),
     link_url: z.string().url(),
     hourly_reply_ceiling: z.number().int().min(1).max(RATE_LIMIT_MAX),
+    // Files sent with the reply, by public URL. Upload bytes through
+    // POST /api/service/attachments, which returns URLs on this instance.
+    attachments: attachmentListSchema.optional(),
   })
   .strict();
 
@@ -116,6 +120,7 @@ export interface CaptureFlowAutomationData {
   readonly dmMessage: string;
   readonly isActive: true;
   readonly serviceIdempotencyKey: string;
+  readonly dmAttachments?: Attachment[];
 }
 
 export function toAutomationData(
@@ -139,6 +144,8 @@ export function toAutomationData(
     dmMessage: body.reply_text,
     isActive: true,
     serviceIdempotencyKey: idempotencyKey,
+    // Absent leaves a re-armed flow's files as they are.
+    ...(body.attachments ? { dmAttachments: body.attachments } : {}),
   };
 }
 

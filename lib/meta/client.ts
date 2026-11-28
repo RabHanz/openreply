@@ -306,15 +306,14 @@ export async function getUserFollowStatus(
  * A tappable web_url button in a DM button template. Instagram's button
  * template supports up to 3 buttons; titles are capped at 20 chars by Meta.
  */
-export interface LinkButton {
-  title: string;
-  url: string;
-}
+export type LinkButton = { title: string; url: string } | { title: string; payload: string };
 
 function toWebUrlButtons(buttons: LinkButton[]) {
-  return buttons
-    .slice(0, 3)
-    .map((b) => ({ type: "web_url", url: b.url, title: b.title.slice(0, 20) }));
+  return buttons.slice(0, 3).map((b) =>
+    "url" in b
+      ? { type: "web_url", url: b.url, title: b.title.slice(0, 20) }
+      : { type: "postback", payload: b.payload, title: b.title.slice(0, 20) }
+  );
 }
 
 /**
@@ -850,6 +849,27 @@ export async function subscribeInstagramAccountToWebhooks(
  * A text message with up to 13 quick-reply buttons (titles cut at 20
  * characters by Instagram). A tap comes back as a message carrying the payload.
  */
+/**
+ * Send one image, video, audio clip or PDF by URL. Meta fetches the file
+ * itself, so the URL must be public (our /m/<token>/<name> route is).
+ */
+export async function sendAttachment(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string,
+  attachment: { type: "image" | "video" | "audio" | "file"; url: string }
+): Promise<{ recipient_id: string; message_id: string }> {
+  const response = await fetch(`${instagramGraphBase()}/${instagramAccountId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      recipient: { id: userId },
+      message: { attachment: { type: attachment.type, payload: { url: attachment.url } } },
+    }),
+  });
+  return handleResponse(response);
+}
+
 export async function sendQuickReplies(
   accessToken: string,
   instagramAccountId: string,

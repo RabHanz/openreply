@@ -84,6 +84,7 @@ model Workspace {
   linkClicks        LinkClick[]
   webhookEvents     WebhookEvent[]
   operationalEvents OperationalEvent[]
+  mediaFiles        MediaFile[]
 
   @@index([ownerId])
 }
@@ -270,6 +271,13 @@ model Automation {
   smartResourceDescription String?
   // The first N model-written replies wait for a tap in the inbox; 0 sends at once.
   smartApprovalFirstN      Int     @default(10)
+  // Files sent with a message: [{ type: image|video|audio|file, url, name }].
+  // Instagram takes only text in a comment's private reply, so on a comment
+  // these go once the person taps a button (lib/media.ts).
+  dmAttachments        Json    @default("[]")
+  openingDmAttachments Json    @default("[]")
+  followUpAttachments  Json    @default("[]")
+  attachmentButtonLabel String?
   reportShareSlug    String? @unique
   reportShareEnabled Boolean @default(true)
 
@@ -525,4 +533,23 @@ enum OperationalEventLevel {
   INFO
   WARNING
   ERROR
+}
+
+/// An uploaded file served at /m/<token>/<name> so Instagram can fetch it.
+/// The token is the only key: unguessable, never listed anywhere public.
+/// shortcut: bytes live in Postgres (fine for a few PDFs and clips up to Meta's
+/// 25 MB cap); move to a volume or object store if uploads reach gigabytes.
+model MediaFile {
+  id          String   @id @default(cuid())
+  workspaceId String
+  token       String   @unique
+  name        String
+  mimeType    String
+  size        Int
+  data        Bytes
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
 }

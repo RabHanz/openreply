@@ -7,6 +7,8 @@
  */
 
 import { Section, Toggle } from "@/components/form-bits";
+import AttachmentPicker from "@/components/attachment-picker";
+import { attachmentsOf, type Attachment } from "@/lib/media";
 
 export interface QuickReplyOption {
   title: string;
@@ -15,6 +17,7 @@ export interface QuickReplyOption {
 export interface FollowUpStep {
   delayMinutes: number;
   message: string;
+  attachments?: Attachment[];
 }
 
 export interface CampaignExtras {
@@ -30,6 +33,10 @@ export interface CampaignExtras {
   smartRepliesEnabled: boolean;
   smartResourceDescription: string;
   smartApprovalFirstN: number;
+  dmAttachments: Attachment[];
+  openingDmAttachments: Attachment[];
+  followUpAttachments: Attachment[];
+  attachmentButtonLabel: string;
 }
 
 export const DEFAULT_EXTRAS: CampaignExtras = {
@@ -45,6 +52,10 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   smartRepliesEnabled: false,
   smartResourceDescription: "",
   smartApprovalFirstN: 10,
+  dmAttachments: [],
+  openingDmAttachments: [],
+  followUpAttachments: [],
+  attachmentButtonLabel: "",
 };
 
 export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
@@ -62,6 +73,10 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     smartResourceDescription: (c.smartResourceDescription as string | null) ?? "",
     smartApprovalFirstN:
       typeof c.smartApprovalFirstN === "number" ? c.smartApprovalFirstN : 10,
+    dmAttachments: attachmentsOf(c.dmAttachments),
+    openingDmAttachments: attachmentsOf(c.openingDmAttachments),
+    followUpAttachments: attachmentsOf(c.followUpAttachments),
+    attachmentButtonLabel: (c.attachmentButtonLabel as string | null) ?? "",
   };
 }
 
@@ -93,7 +108,7 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
       .map((q) => ({ title: q.title.trim(), reply: q.reply.trim() }))
       .filter((q) => q.title && q.reply),
     followUpSteps: e.followUpSteps
-      .map((s) => ({ delayMinutes: s.delayMinutes, message: s.message.trim() }))
+      .map((s) => ({ delayMinutes: s.delayMinutes, message: s.message.trim(), attachments: s.attachments ?? [] }))
       .filter((s) => s.message),
   };
 }
@@ -191,6 +206,7 @@ export default function CampaignExtrasPanel({
             />
             <textarea
               rows={2}
+              value={q.reply}
               onChange={(e) => setQuick(i, { reply: e.target.value })}
               placeholder="What they get when they tap it"
               maxLength={1000}
@@ -257,6 +273,10 @@ export default function CampaignExtrasPanel({
                   rows={2}
                   maxLength={1000}
                   className={`${inputClass} resize-none`}
+                />
+                <AttachmentPicker
+                  value={s.attachments ?? []}
+                  onChange={(attachments) => setStep(i, { attachments })}
                 />
               </div>
             ))}

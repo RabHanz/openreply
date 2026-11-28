@@ -24,6 +24,7 @@ import CampaignExtrasPanel, {
   extrasFromCampaign,
   type CampaignExtras,
 } from "@/components/campaign-extras";
+import AttachmentPicker from "@/components/attachment-picker";
 import { readCache, writeCache } from "@/lib/client-cache";
 import {
   IMPORT_QUEUE_KEY,
@@ -797,6 +798,16 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                   className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
                   maxLength={64}
                 />
+                <AttachmentPicker
+                  value={extras.openingDmAttachments}
+                  onChange={(openingDmAttachments) => setExtras({ ...extras, openingDmAttachments })}
+                />
+                {extras.openingDmAttachments.length > 0 && (
+                  <p className="text-xs text-muted">
+                    Instagram lets the first reply to a comment carry text only, so these files go
+                    the moment they tap the button.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -902,6 +913,28 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
             <p className="text-xs text-muted">
               {"{link}"} inserts the tracked link; {"{username}"} personalizes.
             </p>
+            <AttachmentPicker
+              value={extras.dmAttachments}
+              onChange={(dmAttachments) => setExtras({ ...extras, dmAttachments })}
+              label="Attach an image, video, audio or PDF"
+            />
+            {extras.dmAttachments.length > 0 && !openingDmEnabled && (
+              <div className="space-y-1">
+                <input
+                  value={extras.attachmentButtonLabel}
+                  onChange={(e) => setExtras({ ...extras, attachmentButtonLabel: e.target.value })}
+                  placeholder="Send it here"
+                  maxLength={20}
+                  aria-label="Button that sends the files"
+                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
+                />
+                <p className="text-xs text-muted">
+                  Instagram lets the first reply to a comment carry text only, so the DM gets this
+                  button and the files go the moment they tap it. DMs and story replies get the
+                  files straight away.
+                </p>
+              </div>
+            )}
           </div>
           <div className="mt-3 rounded-lg border border-border p-3">
             <div className="flex items-center justify-between">
@@ -922,6 +955,10 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                   rows={3}
                   className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none resize-none"
                   maxLength={1000}
+                />
+                <AttachmentPicker
+                  value={extras.followUpAttachments}
+                  onChange={(followUpAttachments) => setExtras({ ...extras, followUpAttachments })}
                 />
                 <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
                   <span className="text-xs text-muted">Send it</span>

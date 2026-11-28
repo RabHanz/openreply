@@ -10,6 +10,7 @@ import {
   canManageWorkspace,
   getCurrentWorkspaceContext,
 } from "@/lib/workspace-access";
+import { attachmentListSchema } from "@/lib/media";
 
 // This list is read-your-writes (created/imported campaigns must show up
 // immediately), so never cache it at the route or CDN layer.
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 const followUpStep = z.object({
   delayMinutes: z.number().int().min(0).max(1440),
   message: z.string().trim().min(1).max(1000),
+  attachments: attachmentListSchema.optional(),
 });
 const quickReply = z.object({
   title: z.string().trim().min(1).max(20),
@@ -88,6 +90,10 @@ const createAutomationSchema = z
     smartRepliesEnabled: z.boolean().optional().default(false),
     smartResourceDescription: z.string().max(500).optional().nullable(),
     smartApprovalFirstN: z.number().int().min(0).max(1000).optional().default(10),
+    dmAttachments: attachmentListSchema.optional().default([]),
+    openingDmAttachments: attachmentListSchema.optional().default([]),
+    followUpAttachments: attachmentListSchema.optional().default([]),
+    attachmentButtonLabel: z.string().max(20).optional().nullable(),
   })
   .refine((d) => sequenceFits(d.followUpDelayMinutes, d.followUpSteps), {
     message: "All follow-ups together must go out within 23½ hours, to stay inside Instagram's 24-hour window",
@@ -150,6 +156,10 @@ const updateAutomationSchema = z.object({
   smartRepliesEnabled: z.boolean().optional(),
   smartResourceDescription: z.string().max(500).optional().nullable(),
   smartApprovalFirstN: z.number().int().min(0).max(1000).optional(),
+  dmAttachments: attachmentListSchema.optional(),
+  openingDmAttachments: attachmentListSchema.optional(),
+  followUpAttachments: attachmentListSchema.optional(),
+  attachmentButtonLabel: z.string().max(20).optional().nullable(),
   reportShareEnabled: z.boolean().optional(),
   // Empty string clears the tracked link; a URL updates/creates it; undefined
   // leaves it unchanged.
@@ -483,6 +493,10 @@ export async function POST(request: NextRequest) {
       smartRepliesEnabled: parsed.data.smartRepliesEnabled,
       smartResourceDescription: parsed.data.smartResourceDescription?.trim() || null,
       smartApprovalFirstN: parsed.data.smartApprovalFirstN,
+      dmAttachments: parsed.data.dmAttachments,
+      openingDmAttachments: parsed.data.openingDmEnabled ? parsed.data.openingDmAttachments : [],
+      followUpAttachments: parsed.data.followUpEnabled ? parsed.data.followUpAttachments : [],
+      attachmentButtonLabel: parsed.data.attachmentButtonLabel?.trim() || null,
       workspaceId,
       instagramAccountId: instagramAccount.id,
       reportShareSlug: generateReportShareSlug(),

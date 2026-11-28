@@ -25,7 +25,10 @@ import {
   sendPrivateReplyWithButton,
   sendPrivateReplyWithLinkButton,
   sendQuickReplies,
+  sendAttachment,
+  type LinkButton,
 } from "@/lib/meta/client";
+import { attachmentsOf } from "@/lib/media";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
 import { reserveDMSlot } from "@/lib/utils/rate-limiter";
@@ -128,8 +131,37 @@ function buildInlineLinkFallback(
   return extraUrls.length > 0 ? `${base}\n${extraUrls.join("\n")}` : base;
 }
 
+/**
+ * Send a message's files, one message each, in an open conversation. A file
+ * that fails is logged and skipped: the text before it already went, and a
+ * retry of the whole job would send that text twice.
+ */
+async function sendFiles(
+  accessToken: string,
+  instagramAccountId: string,
+  userId: string,
+  files: unknown,
+  context: string
+): Promise<number> {
+  let sent = 0;
+  for (const file of attachmentsOf(files)) {
+    try {
+      await sendAttachment(accessToken, instagramAccountId, userId, file);
+      sent += 1;
+    } catch (error) {
+      console.log(`[DM Worker] File not sent in ${context} (${file.type} ${file.url}):`, formatError(error));
+    }
+  }
+  return sent;
+}
+
+/** Payload of the button that fetches a comment campaign's files. */
+export const FILES_PAYLOAD_PREFIX = "files:";
+const DEFAULT_FILES_BUTTON = "Send it here";
+
 type RevealAutomation = {
   dmMessage: string;
+  dmAttachments?: unknown;
   linkButtonLabel: string | null;
   trackedLinks: WorkerTrackedLink[];
   instagramAccount: { instagramId: string };
@@ -141,6 +173,17 @@ type RevealAutomation = {
  * have an open conversation with the user, so neither uses a private reply.
  */
 async function sendRevealDirectMessage(
+  accessToken: string,
+  automation: RevealAutomation,
+  userId: string,
+  commenterName: string | null,
+  context: string
+): Promise<void> {
+  await sendRevealText(accessToken, automation, userId, commenterName, context);
+  await sendFiles(accessToken, automation.instagramAccount.instagramId, userId, automation.dmAttachments, context);
+}
+
+async function sendRevealText(
   accessToken: string,
   automation: RevealAutomation,
   userId: string,
@@ -207,7 +250,7 @@ async function sendRevealDirectMessage(
   }
 }
 
-type FollowUpStep = { delayMinutes: number; message: string };
+type FollowUpStep = { delayMinutes: number; message: string; attachments?: unknown };
 type QuickReplyOption = { title: string; reply: string };
 
 type FlowAutomation = RevealAutomation & {
@@ -925,6 +968,14 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     // (opening DM → follow gate → link). Without an opening DM, we check follow
     // status at comment time: confirmed followers get the link now, everyone
     // else gets the "follow me first" prompt (re-verified on tap).
+    const filesButton =
+      attachmentsOf(automation.dmAttachments).length > 0
+        ? {
+            title: automation.attachmentButtonLabel?.trim() || DEFAULT_FILES_BUTTON,
+            payload: `${FILES_PAYLOAD_PREFIX}${automation.id}`,
+          }
+        : null;
+
     let sendFollowPrompt = false;
     if (automation.requireFollow && !useOpeningDm) {
       const alreadyFollows = await getUserFollowStatus(accessToken, commenterId);
@@ -992,10 +1043,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             commenterName,
           }) || "Here's your link:"
         );
-        const buttons = buildLinkButtons(
+        const buttons: LinkButton[] = buildLinkButtons(
           automation.trackedLinks,
           automation.linkButtonLabel
         );
+        // Files can't ride a private reply; a button fetches them (Meta's limit is 3 buttons).
+        if (filesButton) buttons.splice(2, Infinity, filesButton);
 
         try {
           await sendPrivateReplyWithLinkButton(
@@ -1044,12 +1097,23 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
             trackedLinks: automation.trackedLinks,
           })
         );
-        await sendPrivateReply(
-          accessToken,
-          automation.instagramAccount.instagramId,
-          commentId,
-          dmMessage
-        );
+        if (filesButton) {
+          await sendPrivateReplyWithButton(
+            accessToken,
+            automation.instagramAccount.instagramId,
+            commentId,
+            dmMessage,
+            filesButton.title,
+            filesButton.payload
+          );
+        } else {
+          await sendPrivateReply(
+            accessToken,
+            automation.instagramAccount.instagramId,
+            commentId,
+            dmMessage
+          );
+        }
       }
 
       await prisma.dmLog.update({
@@ -1146,6 +1210,11 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 
   if (payload.startsWith("icebreaker:")) {
     await answerIceBreaker(instagramAccountId, userId, payload);
+    return;
+  }
+
+  if (payload.startsWith(FILES_PAYLOAD_PREFIX)) {
+    if (!fallback) await answerFilesTap(instagramAccountId, userId, payload.slice(FILES_PAYLOAD_PREFIX.length));
     return;
   }
 
@@ -1263,6 +1332,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
   }
 
   try {
+    // The opening DM was a private reply, which carries text only; its files
+    // go now that the tap has opened the conversation.
+    await sendFiles(accessToken, instagramAccountId, userId, automation.openingDmAttachments, "opening DM");
     await deliverOrAskForLead(accessToken, automation, userId, commenterName, "postback");
     await prisma.dmLog.upsert({
       where: {
@@ -1321,6 +1393,62 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
 }
 
 /**
+ * A comment campaign sent its link in the private reply, with a button for
+ * its files: the tap opened the conversation, so the files can go now, then
+ * the quick replies and follow-ups that need an open conversation.
+ */
+async function answerFilesTap(
+  instagramAccountId: string,
+  userId: string,
+  automationId: string
+): Promise<void> {
+  const automation = await prisma.automation.findFirst({
+    where: { id: automationId, isActive: true },
+    include: FLOW_INCLUDE,
+  });
+  if (
+    !automation ||
+    automation.instagramAccount.instagramId !== instagramAccountId ||
+    !automation.instagramAccount.accessToken
+  ) {
+    return;
+  }
+  let accessToken: string;
+  try {
+    accessToken = decryptToken(automation.instagramAccount.accessToken);
+  } catch {
+    return;
+  }
+  const openingLog = await prisma.dmLog.findFirst({
+    where: { automationId: automation.id, commenterId: userId },
+    select: { commenterName: true },
+  });
+  const commenterName = openingLog?.commenterName ?? null;
+  const sent = await sendFiles(accessToken, instagramAccountId, userId, automation.dmAttachments, "files button");
+  await prisma.dmLog.upsert({
+    where: { automationId_commentId: { automationId: automation.id, commentId: `files:${userId}` } },
+    create: {
+      workspaceId: automation.workspaceId,
+      automationId: automation.id,
+      instagramAccountId: automation.instagramAccountId,
+      commenterId: userId,
+      commenterName,
+      commentText: "(files button tap)",
+      commentId: `files:${userId}`,
+      status: sent > 0 ? "SENT" : "FAILED",
+      dmSentAt: sent > 0 ? new Date() : null,
+      errorMessage: sent > 0 ? null : "No file could be sent",
+    },
+    update: {
+      status: sent > 0 ? "SENT" : "FAILED",
+      dmSentAt: sent > 0 ? new Date() : undefined,
+      errorMessage: sent > 0 ? null : "No file could be sent",
+    },
+  });
+  await afterReveal(accessToken, automation, userId, commenterName);
+}
+
+/**
  * Send one scheduled follow-up, then schedule the next step. Stops when the
  * person has written since the previous message (if the campaign says so) and
  * never sends outside Instagram's 24-hour window.
@@ -1348,6 +1476,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
 
   const steps = (automation.followUpSteps as FollowUpStep[] | null) ?? [];
   const message = step === 0 ? automation.followUpMessage : steps[step - 1]?.message;
+  const files = step === 0 ? automation.followUpAttachments : steps[step - 1]?.attachments;
   if (!message?.trim()) return;
 
   const lastInbound = await getLastInbound(instagramAccountId, userId);
@@ -1390,6 +1519,7 @@ async function processFollowUp(job: Job<ProcessFollowUpJob>): Promise<void> {
     );
     return;
   }
+  await sendFiles(accessToken, automation.instagramAccount.instagramId, userId, files, "follow-up");
 
   const next = steps[step];
   if (next) {
