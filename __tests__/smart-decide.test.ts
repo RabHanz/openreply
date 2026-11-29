@@ -42,6 +42,14 @@ describe("smart reply decision", () => {
     expect(model).not.toHaveBeenCalled();
   });
 
+  it("answers a short comment in the account-wide campaign (no keywords)", async () => {
+    const model = answer({ category: "chat", publicReply: "Glad it landed, thank you!", dmOpener: null });
+    const d = await decideSmartReply(input("New Opportunities!🙌", { keywords: [] }), memoryStore(), model);
+    expect(model).toHaveBeenCalled();
+    expect(d.ignore).toBe(false);
+    expect(d.sendResource).toBe(false);
+  });
+
   it("uses the model's reply for a keyword in a sentence and still sends the resource", async () => {
     const model = answer({
       category: "keyword_in_sentence",

@@ -162,8 +162,10 @@ export async function decideSmartReply(
     };
   }
 
-  // A couple of words with no keyword ("nice", "🔥🔥") is not worth a call.
-  if (!fuzzy.matched && wordCount(input.commentText) < 3) {
+  // A couple of words with no keyword ("nice", "🔥🔥") is not worth a call in a keyword campaign. The
+  // account-wide engagement campaign (no keywords) answers every genuine comment, short ones included
+  // (owner, 29 Nov 2026: "I commented on the post and nothing replied"); the model still drops spam.
+  if (!fuzzy.matched && input.keywords.length > 0 && wordCount(input.commentText) < 3) {
     return {
       ...base,
       category: "chat",
