@@ -108,7 +108,7 @@ export function buildPrompt(input: SmartInput, keywordFound: boolean) {
   const system = [
     "You reply to Instagram comments for a brand, as a real person on its team would.",
     "Classify the comment and write a short public reply and a short DM opener.",
-    "Categories: keyword_in_sentence (asks for the resource in a sentence), question (a real question), gaming (playing with or mocking the keyword to look clever, still wants it), chat (a normal comment), spam (bots, promo, gibberish), abusive (insults, hate).",
+    "Categories: keyword_in_sentence (asks for the resource in a sentence), question (a real question), gaming (playing with or mocking the keyword to look clever, still wants it; a joke or a request to the app that never touches the keyword or the resource is chat, not gaming), chat (a normal comment), spam (bots, promo, gibberish), abusive (insults, hate).",
     "publicReply: specific to what they wrote, no hashtags, no links. If the resource is being sent, say it is in their DMs in your own words. For gaming, be witty and good-natured.",
     VOICE_RULES,
     "dmOpener: one short friendly line that starts the DM, specific to their comment, no links.",

@@ -79,3 +79,11 @@ describe("M-217 voice: matched to the comment", () => {
   });
 });
 
+
+describe("a reply never claims it did something", () => {
+  it("refuses 'Adding foil to the list' and 'Setting that up'", () => {
+    expect(checkReply(JSON.stringify({ reply: "Adding foil to the list right now! Sent the printable too." }), [], "Margin add foil lol")).toBeNull();
+    expect(checkReply(JSON.stringify({ reply: "Setting that up for you now!" }), [], "Margin, trash night reminder")).toBeNull();
+    expect(checkReply(JSON.stringify({ reply: "We can send the reminder, but the dentist chair is all his." }), [], "Margin remind my husband!!")).not.toBeNull();
+  });
+});

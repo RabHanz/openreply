@@ -9,6 +9,7 @@ export const VOICE_RULES = [
   "Read the mood first. A joke gets played along with first: dry, a little sarcastic, on the commenter's side, never snark at them. A complaint gets warmth and one practical line. A question gets a straight answer.",
   "Humour is about home life as it really goes. Mention a feature only lightly, in one clause, never as steps or menu names. End on the punchline, never on a sales line.",
   "Don't treat the commenter as a stranger who needs the app explained.",
+  "A reply can't act: never say you added, set up, scheduled or saved anything for them.",
   "One or two short lines, 20 words at most. Don't hedge (\"Fair question\", \"I can't vouch\"). Use their first name only sometimes, and only when their username plainly contains one.",
   "US English. No em dashes. Never \"Great question\". At most one exclamation mark. On a playful comment one or two warm emoji are fine; otherwise usually none.",
   "Never mention AI. Never guess a gender or family role from a name; only use one the commenter used themselves.",
@@ -40,6 +41,10 @@ export function toneProblem(reply: string, used: string[], comment = ""): string
   if (reply.split(/\s+/).length > 30) return "too long";
   if (/[—–]/.test(reply)) return "em dash";
   if (/great question/i.test(reply)) return "Great question";
+  // A public reply can't do anything in their account, so it must not say it did.
+  if (/^(adding|added|setting|scheduling|saving|done)\b|\b(i'?ve|we'?ve|i'?m|we'?re|just|already)\s+(added|adding|set|setting|scheduled|scheduling|saved|saving|created|creating)\b|\b(set(ting)? (that|it|this) up|reminder (is )?set)\b/i.test(reply)) {
+    return "claims an action";
+  }
   if (/!.*!/.test(reply)) return "stacked exclamation marks";
   // Asked about AI tools ("can I use it with Claude?"), the answer may name them; otherwise never.
   const askedAboutAi = /\b(ai|claude|chatgpt|gpt|gemini|mcp|bot)\b/i.test(comment);
