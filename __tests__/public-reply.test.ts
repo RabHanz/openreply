@@ -69,7 +69,13 @@ describe("M-217 voice: matched to the comment", () => {
     expect(checkReply(JSON.stringify({ reply: "Our AI loved this one." }), [], "Margin, hi")).toBeNull();
   });
   it("never posts the calibration examples word for word", () => {
-    expect(checkReply(JSON.stringify({ reply: "Wednesday 5:48 has a way of finding all of us." }), [], "me every wednesday")).toBeNull();
+    const owner = "The Margin will do its best to remind your husband that, but it still falls on him to get the job done!😂🙌🏻";
+    expect(checkReply(JSON.stringify({ reply: owner }), [], "Margin, remind my husband about the laundry!!")).toBeNull();
+  });
+  it("allows two emoji on a playful comment, one at most on a straight one (M-224)", () => {
+    const reply = "He'll get the reminder. The laundry is still all his 😂🙌";
+    expect(checkReply(JSON.stringify({ reply }), [], "Margin remind my husband about the laundry lol")).not.toBeNull();
+    expect(checkReply(JSON.stringify({ reply }), [], "my husband never does the laundry")).toBeNull();
   });
 });
 
