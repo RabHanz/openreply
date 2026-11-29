@@ -172,6 +172,7 @@ import {
 import { sendLeadEmail } from "@/lib/email/lead-resource";
 import { decideSmartReply, type SmartDecision } from "@/lib/smart/decide";
 import { redisSmartStore } from "@/lib/smart/store";
+import { applyFreeWindow, hasFreeWindow, type FreeWindowCampaign } from "@/lib/free-window";
 import {
   buildTrackedUrl,
   renderMessageWithTracking,
@@ -293,6 +294,17 @@ async function sendCardsIfAny(
     console.log(`[DM Worker] Cards not sent in ${context}:`, formatError(error));
     return false;
   }
+}
+
+/** The campaign's DM as of now: free (with {{left}}/{{deadline}} filled) or, once the window closed, the paid one. */
+async function withFreeWindow<T extends FreeWindowCampaign & { id: string }>(campaign: T): Promise<T> {
+  if (!hasFreeWindow(campaign)) return campaign;
+  // shortcut: counts every sent DM of the campaign (opening DMs too), so a cap can close one claim early.
+  const sent =
+    campaign.freeClaimsCap == null
+      ? 0
+      : await prisma.dmLog.count({ where: { automationId: campaign.id, status: "SENT" } });
+  return applyFreeWindow(campaign, sent);
 }
 
 /** A/B: the main DM or one of its versions, at random. Variant 0 is the main one. */
@@ -675,7 +687,7 @@ async function handleQuickReply(
       include: FLOW_INCLUDE,
     });
     if (next) {
-      const picked = await prepareForContact(pickVariant(next).automation, senderId);
+      const picked = await prepareForContact(pickVariant(await withFreeWindow(next)).automation, senderId);
       if (picked) await deliverOrAskForLead(accessToken, picked, senderId, null, "quick reply chain");
       await afterSent(next, senderId, null, { trigger: "quick_reply", from: automation.id });
     }
@@ -871,7 +883,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   for (const campaign of automations) {
     if (handled && isEngagement(campaign)) continue;
     if (!(await postFitsCampaign(campaign, mediaId))) continue;
-    const { automation: picked, variant } = pickVariant(campaign);
+    const { automation: picked, variant } = pickVariant(await withFreeWindow(campaign));
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = picked.matchAnyWord
       ? { matched: true, matchedKeyword: null }
@@ -1680,7 +1692,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // The opening DM was a private reply, which carries text only; its files
     // go now that the tap has opened the conversation.
     await sendFiles(accessToken, instagramAccountId, userId, automation.openingDmAttachments, "opening DM");
-    const { automation: version, variant } = pickVariant(automation);
+    const { automation: version, variant } = pickVariant(await withFreeWindow(automation));
     const picked = await prepareForContact(version, userId);
     if (picked) await deliverOrAskForLead(accessToken, picked, userId, commenterName, "postback");
     await afterSent(automation, userId, commenterName, { trigger: "button_tap", variant });
@@ -1962,7 +1974,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   let answered = false;
 
   for (const campaign of automations) {
-    const { automation: picked, variant } = pickVariant(campaign);
+    const { automation: picked, variant } = pickVariant(await withFreeWindow(campaign));
     // A story mention, a ref link or an ad has no words to match: it is the trigger.
     const matchResult =
       picked.matchAnyWord || kind === "story_mention" || kind === "referral" || kind === "ad"

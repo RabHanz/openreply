@@ -49,6 +49,10 @@ export interface CampaignExtras {
   dmCards: CardItem[];
   condition: { type: "tag" | "field"; key: string; value?: string } | null;
   conditionElseMessage: string;
+  // Free-to-paid window: freeUntil is a datetime-local value in the editor, ISO once cleaned.
+  freeUntil: string | null;
+  freeClaimsCap: number | null;
+  paidDmMessage: string;
   httpStepUrl: string;
   httpStepField: string;
   smartPublicReplyEnabled: boolean;
@@ -89,6 +93,9 @@ export const DEFAULT_EXTRAS: CampaignExtras = {
   dmCards: [],
   condition: null,
   conditionElseMessage: "",
+  freeUntil: null,
+  freeClaimsCap: null,
+  paidDmMessage: "",
   httpStepUrl: "",
   httpStepField: "",
   smartPublicReplyEnabled: false,
@@ -123,10 +130,19 @@ export function extrasFromCampaign(c: Record<string, unknown>): CampaignExtras {
     dmCards: Array.isArray(c.dmCards) ? (c.dmCards as CardItem[]) : [],
     condition: (c.condition as CampaignExtras["condition"]) ?? null,
     conditionElseMessage: (c.conditionElseMessage as string | null) ?? "",
+    freeUntil: c.freeUntil ? toLocalInput(new Date(c.freeUntil as string)) : null,
+    freeClaimsCap: typeof c.freeClaimsCap === "number" ? c.freeClaimsCap : null,
+    paidDmMessage: (c.paidDmMessage as string | null) ?? "",
     httpStepUrl: (c.httpStepUrl as string | null) ?? "",
     httpStepField: (c.httpStepField as string | null) ?? "",
     smartPublicReplyEnabled: Boolean(c.smartPublicReplyEnabled),
   };
+}
+
+/** A Date as the value a datetime-local input takes, in the browser's own zone. */
+function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 const inputClass =
@@ -177,6 +193,8 @@ export function cleanExtras(e: CampaignExtras): CampaignExtras {
       ? { type: e.condition.type, key: e.condition.key.trim().toLowerCase(), ...(e.condition.value?.trim() ? { value: e.condition.value.trim() } : {}) }
       : null,
     conditionElseMessage: e.conditionElseMessage.trim(),
+    freeUntil: e.freeUntil ? new Date(e.freeUntil).toISOString() : null,
+    paidDmMessage: e.paidDmMessage.trim(),
     httpStepUrl: e.httpStepUrl.trim(),
     httpStepField: e.httpStepUrl.trim() ? e.httpStepField.trim() : "",
   };
@@ -443,6 +461,46 @@ export default function CampaignExtrasPanel({
           >
             + Add a version
           </button>
+        )}
+      </Section>
+
+      <Section title="Free for a while, then paid">
+        <p className="text-xs text-muted">
+          The DM above goes until the date or until that many people got it. After that the keyword
+          still answers, with the paid message below, so old posts keep earning. Write{" "}
+          {"{{left}}"} or {"{{deadline}}"} in the DM to show how many are left or when it ends.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="datetime-local"
+            value={value.freeUntil ?? ""}
+            onChange={(e) => set({ freeUntil: e.target.value || null })}
+            className={`${inputClass} max-w-[14rem]`}
+            aria-label="Free until"
+          />
+          <input
+            type="number"
+            min={1}
+            value={value.freeClaimsCap ?? ""}
+            onChange={(e) => set({ freeClaimsCap: e.target.value ? Math.max(1, Math.floor(Number(e.target.value))) : null })}
+            placeholder="or first N people"
+            className={`${inputClass} max-w-[11rem]`}
+            aria-label="Free for the first N people"
+          />
+        </div>
+        {(value.freeUntil || value.freeClaimsCap != null) && (
+          <textarea
+            value={value.paidDmMessage}
+            onChange={(e) => set({ paidDmMessage: e.target.value })}
+            placeholder="After that: the paid link and a code for commenters, e.g. https://… code COMMENT20"
+            rows={2}
+            maxLength={1000}
+            className={`${inputClass} resize-none`}
+            aria-label="Message once it is paid"
+          />
+        )}
+        {(value.freeUntil || value.freeClaimsCap != null) && !value.paidDmMessage.trim() && (
+          <p className="text-xs text-muted">With no paid message, the free DM keeps going after the window.</p>
         )}
       </Section>
 

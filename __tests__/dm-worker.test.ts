@@ -44,6 +44,7 @@ const {
       upsert: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
+      count: vi.fn(async () => 0),
       findMany: vi.fn(async () => [] as { publicReplyText: string }[]),
     },
     instagramAccount: {
@@ -1640,6 +1641,25 @@ describe("DM Worker — ManyChat parity: triggers, A/B, tags, cards, menu", () =
     expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SENT", variant: 1 }) })
     );
+  });
+
+  it("sends the free DM with claims left while the window is open, the paid one once the cap is hit", async () => {
+    const free = {
+      ...mockAutomation,
+      dmMessage: "Free guide, {{left}} left: https://example.com",
+      freeClaimsCap: 3,
+      paidDmMessage: "It is paid now: https://pay.example.com code COMMENT20",
+    };
+    mockPrisma.automation.findMany.mockResolvedValue([free]);
+    mockPrisma.dmLog.count.mockResolvedValue(1);
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).toHaveBeenLastCalledWith("decrypted_token", "ig_456", "comment_555", expect.stringContaining("Free guide, 2 left"));
+    expect(mockPrisma.dmLog.count).toHaveBeenCalledWith({ where: { automationId: "auto_789", status: "SENT" } });
+
+    mockPrisma.dmLog.count.mockResolvedValue(3);
+    await getProcessor()(createMockJob());
+    expect(mockSendPrivateReply).toHaveBeenLastCalledWith("decrypted_token", "ig_456", "comment_555", expect.stringContaining("It is paid now"));
+    mockPrisma.dmLog.count.mockResolvedValue(0);
   });
 
   it("tags the person once the DM went", async () => {

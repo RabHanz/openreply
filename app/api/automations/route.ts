@@ -46,6 +46,9 @@ const parityFields = {
     .nullable()
     .optional(),
   conditionElseMessage: z.string().max(1000).nullable().optional(),
+  freeUntil: z.coerce.date().nullable().optional(),
+  freeClaimsCap: z.number().int().min(1).max(1_000_000).nullable().optional(),
+  paidDmMessage: z.string().max(1000).nullable().optional(),
   httpStepUrl: z.union([z.string().url().startsWith("https://"), z.literal("")]).nullable().optional(),
   smartPublicReplyEnabled: z.boolean().optional(),
   httpStepField: z.string().trim().regex(/^[\w-]{0,40}$/).nullable().optional(),
@@ -556,6 +559,9 @@ export async function POST(request: NextRequest) {
       dmCards: parsed.data.dmCards ?? [],
       ...(parsed.data.condition ? { condition: parsed.data.condition } : {}),
       conditionElseMessage: parsed.data.conditionElseMessage?.trim() || null,
+      freeUntil: parsed.data.freeUntil ?? null,
+      freeClaimsCap: parsed.data.freeClaimsCap ?? null,
+      paidDmMessage: parsed.data.paidDmMessage?.trim() || null,
       httpStepUrl: parsed.data.httpStepUrl || null,
       httpStepField: parsed.data.httpStepField || null,
       smartPublicReplyEnabled: parsed.data.smartPublicReplyEnabled ?? false,
@@ -675,6 +681,7 @@ export async function PATCH(request: NextRequest) {
   // Keep the public-reply variations list and the legacy single field in sync.
   if (automationData.refKey === "") automationData.refKey = null;
   if (automationData.httpStepUrl === "") automationData.httpStepUrl = null;
+  if (automationData.paidDmMessage !== undefined) automationData.paidDmMessage = automationData.paidDmMessage?.trim() || null;
   if (automationData.addTags) automationData.addTags = automationData.addTags.map((t) => t.toLowerCase());
   if (automationData.removeTags) automationData.removeTags = automationData.removeTags.map((t) => t.toLowerCase());
   if (automationData.dmMessageVariants) {

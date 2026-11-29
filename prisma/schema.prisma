@@ -337,6 +337,12 @@ model Automation {
   // A/B: other versions of dmMessage, picked at random per person; DmLog.variant
   // records which one went (0 = dmMessage).
   dmMessageVariants   String[] @default([])
+  // Free-to-paid: the DM above goes while the free window is open (before
+  // freeUntil and under freeClaimsCap sent DMs); after that the keyword is
+  // answered with paidDmMessage (paid link + commenter code). lib/free-window.ts
+  freeUntil      DateTime?
+  freeClaimsCap  Int?
+  paidDmMessage  String?
   // A card or a swipeable gallery after the link: [{ title, subtitle, imageUrl, url, buttonLabel }].
   dmCards             Json     @default("[]")
   reportShareSlug    String? @unique
