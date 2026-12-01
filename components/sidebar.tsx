@@ -8,6 +8,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SlipnoteWordmark } from "@/components/brand-mark";
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard" },
@@ -58,8 +59,8 @@ export default function Sidebar({
           className="px-6 py-5 border-b border-border"
           style={{ paddingTop: "calc(1.25rem + env(safe-area-inset-top))" }}
         >
-          <Link href="/dashboard" className="text-base font-semibold">
-            OpenReply
+          <Link href="/dashboard" aria-label="Slipnote, dashboard">
+            <SlipnoteWordmark />
           </Link>
         </div>
 
@@ -74,11 +75,11 @@ export default function Sidebar({
                 onClick={onClose}
                 aria-current={isActive ? "page" : undefined}
                 className={`
-                  block px-3 py-2.5 rounded text-sm
+                  block border-l-2 px-3 py-2 text-sm
                   ${
                     isActive
-                      ? "bg-surface-hover text-foreground font-medium"
-                      : "text-muted hover:text-foreground hover:bg-surface-hover"
+                      ? "border-accent bg-surface-hover text-foreground font-medium"
+                      : "border-transparent text-muted hover:text-foreground hover:bg-surface-hover"
                   }
                 `}
               >
@@ -90,7 +91,7 @@ export default function Sidebar({
 
         <div className="px-5 py-4 border-t border-border">
           <p className="text-sm text-foreground truncate">{workspaceName}</p>
-          <p className="text-xs text-muted">Self-hosted</p>
+          <p className="label-mono mt-0.5">Self-hosted</p>
         </div>
       </aside>
     </>

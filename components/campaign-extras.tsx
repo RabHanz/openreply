@@ -592,7 +592,7 @@ export default function CampaignExtrasPanel({
         <input
           value={value.httpStepUrl}
           onChange={(e) => set({ httpStepUrl: e.target.value })}
-          placeholder="https://your-system.com/openreply"
+          placeholder="https://your-system.com/webhooks/instagram"
           className={inputClass}
           aria-label="Request address"
         />

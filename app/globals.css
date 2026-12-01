@@ -1,23 +1,26 @@
 @import "tailwindcss";
 
-/* ManyChat Alternative — Design System
-   Plain and functional. No gradients, glass, glow, or animation. */
+/* Slipnote design system: paper, ink, one vermilion.
+   Warm paper ground with a faint ruled grid, ink type, and a single accent
+   that marks what moved (sent, live, the primary action). No gradients, glass
+   or glow. Display is Instrument Serif italic; labels are IBM Plex Mono. */
 
 @theme inline {
-  --color-background: #ffffff;
-  --color-foreground: #18181b;
-  --color-surface: #f7f7f8;
-  --color-surface-hover: #efeff1;
-  --color-border: #e4e4e7;
-  --color-border-hover: #d4d4d8;
-  --color-muted: #71717a;
-  --color-accent: #f97316;
-  --color-accent-hover: #ea580c;
-  --color-success: #16a34a;
-  --color-error: #dc2626;
-  --color-warning: #d97706;
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, monospace;
+  --color-background: #f1ece2;
+  --color-foreground: #1b1a17;
+  --color-surface: #faf7f1;
+  --color-surface-hover: #e9e3d6;
+  --color-border: #dcd4c4;
+  --color-border-hover: #c6bca8;
+  --color-muted: #6a6458;
+  --color-accent: #d5431f;
+  --color-accent-hover: #b5361a;
+  --color-success: #2f6b3f;
+  --color-error: #b42318;
+  --color-warning: #9a5b0c;
+  --font-sans: var(--font-plex-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+  --font-display: var(--font-instrument), Georgia, serif;
 }
 
 html {
@@ -25,9 +28,35 @@ html {
 }
 
 body {
-  background: var(--color-background);
+  background-color: var(--color-background);
+  /* The paper grid: 24px ruling, faint enough to read as texture. */
+  background-image:
+    linear-gradient(to right, rgb(27 26 23 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(27 26 23 / 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
   color: var(--color-foreground);
   font-family: var(--font-sans);
+}
+
+/* Page and section titles set in the display serif. */
+h1,
+h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+/* Small uppercase mono label, used for stat labels, nav and section kickers. */
+.label-mono {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+::selection {
+  background: rgb(213 67 31 / 0.18);
 }
 
 /* Focus ring — visible, for keyboard users. */

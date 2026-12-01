@@ -188,7 +188,7 @@ export default function OverviewPage() {
 
       {/* Per-post table */}
       <div className="panel rounded p-4 sm:p-6">
-        <h2 className="text-sm font-semibold text-foreground mb-4">Posts</h2>
+        <h2 className="label-mono !text-foreground mb-4">Posts</h2>
         {posts.length === 0 ? (
           <p className="text-sm text-muted py-8 text-center">No posts found</p>
         ) : (

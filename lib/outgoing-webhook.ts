@@ -18,7 +18,7 @@ export async function emitEvent(url: string | null | undefined, event: OutgoingE
   try {
     await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "OpenReply-Webhook/1" },
+      headers: { "Content-Type": "application/json", "User-Agent": "Slipnote-Webhook/1" },
       body: JSON.stringify({ ...event, at: new Date().toISOString() }),
       signal: AbortSignal.timeout(5000),
     });

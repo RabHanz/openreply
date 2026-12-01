@@ -2,20 +2,20 @@ import type { Metadata } from "next";
 import LegalShell from "@/components/legal-shell";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy - OpenReply",
+  title: "Privacy Policy - Slipnote",
   description:
-    "How OpenReply handles Instagram account data, webhook payloads, billing data, and customer campaign information.",
+    "How Slipnote handles Instagram account data, webhook payloads, billing data, and customer campaign information.",
 };
 
 export default function PrivacyPage() {
   return (
     <LegalShell
       title="Privacy Policy"
-      description="OpenReply helps businesses send Meta-compliant private replies when people comment on connected Instagram posts or reels."
+      description="Slipnote helps businesses send Meta-compliant private replies when people comment on connected Instagram posts or reels."
       updatedAt="May 24, 2026"
     >
       <section>
-        <h2 className="text-xl font-bold text-white">Data We Collect</h2>
+        <h2 className="text-xl font-bold text-foreground">Data We Collect</h2>
         <p className="mt-3">
           We collect account email addresses for authentication, workspace and
           billing metadata, connected Instagram account identifiers, encrypted
@@ -26,7 +26,7 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-white">How We Use Data</h2>
+        <h2 className="text-xl font-bold text-foreground">How We Use Data</h2>
         <p className="mt-3">
           We use this data to authenticate users, connect Instagram
           integrations, match comment keywords, send private replies through the
@@ -36,9 +36,9 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-white">Instagram And Meta Data</h2>
+        <h2 className="text-xl font-bold text-foreground">Instagram And Meta Data</h2>
         <p className="mt-3">
-          OpenReply does not ask for Instagram passwords, scrape Instagram, or
+          Slipnote does not ask for Instagram passwords, scrape Instagram, or
           use browser automation. Instagram tokens are encrypted at rest and are
           used only to perform actions authorized by the connected business
           account.
@@ -46,7 +46,7 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-white">Subprocessors</h2>
+        <h2 className="text-xl font-bold text-foreground">Subprocessors</h2>
         <p className="mt-3">
           The production service may use hosting, database, Redis queue, email,
           and observability providers such as Vercel, Railway, PostgreSQL,
@@ -56,7 +56,7 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-white">Retention And Deletion</h2>
+        <h2 className="text-xl font-bold text-foreground">Retention And Deletion</h2>
         <p className="mt-3">
           Customers can disconnect Instagram from settings, which removes the
           stored Instagram connection and stops campaigns. For account or data
@@ -65,7 +65,7 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-white">Contact</h2>
+        <h2 className="text-xl font-bold text-foreground">Contact</h2>
         <p className="mt-3">
           For privacy questions or to have your data removed, contact
           Meliura Ltd through meliura.com, or write to 128 City Road, London EC1V 2NX.

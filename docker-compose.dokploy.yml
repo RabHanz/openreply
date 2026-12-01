@@ -1,4 +1,4 @@
-# OpenReply — the VentureOS self-hosted stack, deployed by Dokploy (Compose type).
+# Slipnote — the VentureOS self-hosted stack, deployed by Dokploy (Compose type).
 #
 # `docs/deploy-dokploy.md` upstream describes the Nixpacks route: two separate
 # Dokploy Applications, a nixpacks.toml to pin Node, and NIXPACKS_BUILD_CMD /

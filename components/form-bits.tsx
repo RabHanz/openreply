@@ -9,7 +9,7 @@ export function Section({
 }) {
   return (
     <div className="space-y-3">
-      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+      <h2 className="label-mono !text-foreground">{title}</h2>
       {children}
     </div>
   );
