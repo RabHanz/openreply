@@ -37,6 +37,7 @@ import { prepareForContact } from "@/lib/flow-steps";
 import { pushLead } from "@/lib/integrations";
 import { pickFallback, writePublicReply } from "@/lib/smart/public-reply";
 import { decideDm } from "@/lib/smart/dm-answer";
+import { withCampaignEntitlements, workspaceHas } from "@/lib/entitlements";
 
 // Captions and permalinks change rarely; one read per post per worker process is enough.
 const mediaCache = new Map<string, { caption: string; permalink: string; timestamp: string }>();
@@ -119,7 +120,7 @@ export function isExcludedPost(permalink: string, codes: string[]): boolean {
  * rotation, never repeating what this campaign already said on the post.
  */
 async function choosePublicReply(
-  automation: { id: string; smartPublicReplyEnabled?: boolean | null; instagramAccount: { brandVoice?: string | null } },
+  automation: { id: string; workspaceId: string; smartPublicReplyEnabled?: boolean | null; instagramAccount: { brandVoice?: string | null } },
   pool: string[],
   accessToken: string,
   comment: { mediaId: string; commentText: string; commenterName?: string | null }
@@ -132,7 +133,7 @@ async function choosePublicReply(
       select: { publicReplyText: true },
     })
   ).map((r) => r.publicReplyText as string);
-  if (automation.smartPublicReplyEnabled) {
+  if (automation.smartPublicReplyEnabled && (await workspaceHas(automation.workspaceId, "smart_replies"))) {
     const written = await writePublicReply({
       username: comment.commenterName,
       commentText: comment.commentText,
@@ -319,6 +320,7 @@ export function pickVariant<T extends { dmMessage: string; dmMessageVariants?: s
 
 type SentCampaign = {
   id: string;
+  workspaceId: string;
   name: string;
   instagramAccountId: string;
   addTags?: string[] | null;
@@ -343,7 +345,7 @@ async function afterSent(automation: SentCampaign, igsid: string, username: stri
     contactId: igsid,
     username,
     data,
-  });
+  }, automation.workspaceId);
 }
 
 type RevealAutomation = {
@@ -619,7 +621,7 @@ async function handleLeadAnswer(
       contactId: senderId,
       username: commenterName,
       data: { kind, value },
-    });
+    }, automation.workspaceId);
   }
 
   await sendRevealDirectMessage(accessToken, automation, senderId, commenterName, "lead capture");
@@ -687,7 +689,7 @@ async function handleQuickReply(
       include: FLOW_INCLUDE,
     });
     if (next) {
-      const picked = await prepareForContact(pickVariant(await withFreeWindow(next)).automation, senderId);
+      const picked = await prepareForContact(pickVariant(await withCampaignEntitlements(await withFreeWindow(next))).automation, senderId);
       if (picked) await deliverOrAskForLead(accessToken, picked, senderId, null, "quick reply chain");
       await afterSent(next, senderId, null, { trigger: "quick_reply", from: automation.id });
     }
@@ -883,7 +885,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   for (const campaign of automations) {
     if (handled && isEngagement(campaign)) continue;
     if (!(await postFitsCampaign(campaign, mediaId))) continue;
-    const { automation: picked, variant } = pickVariant(await withFreeWindow(campaign));
+    const { automation: picked, variant } = pickVariant(await withCampaignEntitlements(await withFreeWindow(campaign)));
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = picked.matchAnyWord
       ? { matched: true, matchedKeyword: null }
@@ -1495,6 +1497,7 @@ async function sendSmartDmAnswer(instagramAccountId: string, userId: string, tex
     },
   });
   if (!account?.smartDmAnswersEnabled || !account.accessToken) return false;
+  if (!(await workspaceHas(account.workspaceId, "smart_replies"))) return false;
   let decision: Awaited<ReturnType<typeof decideDm>> = null;
   try {
     decision = await decideDm({ text, brand: "The Margin", knowledgeUrl: account.knowledgeUrl, recent: [] });
@@ -1522,7 +1525,7 @@ async function sendSmartDmAnswer(instagramAccountId: string, userId: string, tex
       campaignName: "",
       contactId: userId,
       data: { message: text.slice(0, 2000), reply: decision.reply },
-    });
+    }, account.workspaceId);
   }
   if (decision.category === "spam") return true;
   if (!decision.reply) return false;
@@ -1692,7 +1695,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // The opening DM was a private reply, which carries text only; its files
     // go now that the tap has opened the conversation.
     await sendFiles(accessToken, instagramAccountId, userId, automation.openingDmAttachments, "opening DM");
-    const { automation: version, variant } = pickVariant(await withFreeWindow(automation));
+    const { automation: version, variant } = pickVariant(await withCampaignEntitlements(await withFreeWindow(automation)));
     const picked = await prepareForContact(version, userId);
     if (picked) await deliverOrAskForLead(accessToken, picked, userId, commenterName, "postback");
     await afterSent(automation, userId, commenterName, { trigger: "button_tap", variant });
@@ -1974,7 +1977,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
   let answered = false;
 
   for (const campaign of automations) {
-    const { automation: picked, variant } = pickVariant(await withFreeWindow(campaign));
+    const { automation: picked, variant } = pickVariant(await withCampaignEntitlements(await withFreeWindow(campaign)));
     // A story mention, a ref link or an ad has no words to match: it is the trigger.
     const matchResult =
       picked.matchAnyWord || kind === "story_mention" || kind === "referral" || kind === "ad"

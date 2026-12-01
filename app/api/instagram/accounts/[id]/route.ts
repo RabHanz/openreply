@@ -14,6 +14,7 @@ import {
 } from "@/lib/meta/client";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { smartModelConfigured } from "@/lib/smart/llm";
+import { PLAN_REQUIRED_STATUS, planRequiredBody, workspaceHas } from "@/lib/entitlements";
 
 export const dynamic = "force-dynamic";
 
@@ -196,6 +197,9 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
     }
   }
 
+  if (fields.outgoingWebhookUrl && !(await workspaceHas(workspaceId, "integrations"))) {
+    return NextResponse.json(planRequiredBody("integrations"), { status: PLAN_REQUIRED_STATUS });
+  }
   const updated = await prisma.instagramAccount.update({
     where: { id },
     data: {

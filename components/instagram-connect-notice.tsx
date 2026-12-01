@@ -35,6 +35,12 @@ const MESSAGES: Record<string, { tone: Tone; title: string; detail: string }> = 
     detail:
       "Meta finished the login but no Instagram account was ticked. Press Connect Instagram again and tick the account, which must be a Creator or Business account.",
   },
+  plan_limit: {
+    tone: "warning",
+    title: "One account on this plan",
+    detail:
+      "This workspace's plan covers one Instagram account. Disconnect the current one to connect another.",
+  },
   already_connected: {
     tone: "warning",
     title: "Account already connected",

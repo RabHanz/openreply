@@ -80,6 +80,8 @@ model Workspace {
   sheetsServiceAccount  String?
   sheetsSpreadsheetId   String?
   dmsSentThisPeriod Int      @default(0)
+  // Hosted only: which paid features this workspace has (lib/entitlements.ts). Ignored when self-hosted.
+  plan              String   @default("free")
 
   members           WorkspaceMember[]
   invitations       WorkspaceInvitation[]
