@@ -64,6 +64,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`h-full ${display.variable} ${sans.variable} ${mono.variable}`}>
+      <head>
+        {/* The browser can offer install before React hydrates; keep that one event for the install card. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__slipnoteInstall=e;dispatchEvent(new Event('slipnote-install'))})",
+          }}
+        />
+      </head>
       <body
         className="min-h-full bg-background text-foreground font-sans antialiased"
         // Clears the home indicator when installed; 0 everywhere else.

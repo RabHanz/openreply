@@ -18,7 +18,7 @@ export type Notice = { title: string; body: string; url: string; tag?: string };
  * Web Push endpoints we post to. The endpoint comes from the client, so an
  * allowlist of real push services stops it being used to reach anything else.
  */
-const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/, /^web\.push\.apple\.com$/];
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^jmt17\.google\.com$/, /\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/, /^web\.push\.apple\.com$/];
 export function isPushServiceUrl(raw: string) {
   try {
     const url = new URL(raw);

@@ -30,6 +30,7 @@ export function useInstallPrompt() {
     ? async () => {
         await event.prompt();
         await event.userChoice;
+        delete (window as { __slipnoteInstall?: InstallEvent }).__slipnoteInstall;
         deferred = null;
         emit();
       }
@@ -97,12 +98,13 @@ export function PwaRuntime() {
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
 
   useEffect(() => {
-    const onPrompt = (e: Event) => {
-      e.preventDefault();
-      deferred = e as InstallEvent;
+    // The inline script in the root layout catches beforeinstallprompt, even when it fires before hydration.
+    const onPrompt = () => {
+      deferred = (window as { __slipnoteInstall?: InstallEvent }).__slipnoteInstall ?? null;
       emit();
     };
-    window.addEventListener("beforeinstallprompt", onPrompt);
+    onPrompt();
+    window.addEventListener("slipnote-install", onPrompt);
 
     if (isNative()) {
       // A tapped notification carries the page to open.
@@ -129,7 +131,7 @@ export function PwaRuntime() {
         reloading = true;
       });
     }
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("slipnote-install", onPrompt);
   }, []);
 
   if (!waiting) return null;

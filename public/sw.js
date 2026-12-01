@@ -14,7 +14,16 @@ const OFFLINE = "/offline";
 const PRECACHE = [OFFLINE, "/icon-192.png", "/icon-512.png", "/slipnote-mark.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(SHELL).then((c) => c.addAll(PRECACHE)));
+  event.waitUntil(
+    (async () => {
+      const shell = await caches.open(SHELL);
+      await shell.addAll(PRECACHE);
+      // The offline page needs its own scripts, styles and fonts to render with no network.
+      const html = await (await shell.match(OFFLINE)).text();
+      const assets = [...new Set(html.match(/\/_next\/static\/[^"'\s)\\]+/g) || [])];
+      await (await caches.open(ASSETS)).addAll(assets);
+    })()
+  );
 });
 
 self.addEventListener("activate", (event) => {

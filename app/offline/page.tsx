@@ -16,11 +16,11 @@ export default function OfflinePage() {
       <h1 className="font-display text-4xl leading-tight">You&apos;re offline</h1>
       <div className="space-y-3 text-sm">
         <p>
-          <span className="font-semibold">Still working:</span> your keywords run on Slipnote&apos;s server, not on this
+          <span className="font-semibold">Still working:</span>{" "}your keywords run on Slipnote&apos;s server, not on this
           device. Comments are still answered and DMs still go out.
         </p>
         <p>
-          <span className="font-semibold">Not working until you&apos;re back:</span> seeing new leads and logs, changing a
+          <span className="font-semibold">Not working until you&apos;re back:</span>{" "}seeing new leads and logs, changing a
           keyword, and confirming anything an agent is waiting on. Nothing is saved on this device, so there&apos;s nothing
           stale to act on by mistake.
         </p>
