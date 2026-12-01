@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 type Key = { id: string; name: string; kind: string; client: string | null; prefix: string; scopes: string[]; lastUsedAt: string | null; revokedAt: string | null; createdAt: string };
-type Hold = { id: string; agent: string; client: string; capability: string; preview: unknown; reason: string | null; status: string; createdAt: string; expiresAt: string };
+type Hold = { id: string; title: string; agent: string; client: string; capability: string; preview: unknown; reason: string | null; status: string; createdAt: string; expiresAt: string };
 type Activity = { id: string; label: string; capability: string; outcome: string; createdAt: string };
 type Hook = { id: string; url: string; events: string[]; active: boolean };
 type Delivery = { id: string; event: string; status: string; attempts: number; responseCode: number | null; error: string | null; createdAt: string };
@@ -94,8 +94,8 @@ export default function AgentsPage() {
           {holds.map((h) => (
             <div key={h.id} className="space-y-2 border-t border-border pt-3">
               <p className="text-sm">
-                <span className="font-semibold">{h.agent}</span> through {h.client} wants to {h.capability.replace(".", " ")}
-                {h.reason ? `: ${h.reason}` : ""}
+                <span className="font-semibold">{h.agent}</span> through {h.client} asks to {h.title.toLowerCase()}
+                {h.reason ? `, because: ` : ""}
               </p>
               <pre className="max-h-48 overflow-auto rounded bg-surface p-2 text-xs">{JSON.stringify(h.preview, null, 2)}</pre>
               <div className="flex gap-2">

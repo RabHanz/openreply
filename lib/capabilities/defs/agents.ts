@@ -19,6 +19,7 @@ import { mintKey } from "../keys";
 import { provenanceLabel } from "../provenance";
 import { WEBHOOK_EVENTS, deliver, encryptSecret, newWebhookSecret } from "@/lib/webhooks";
 import { runCapability } from "../run";
+import { getCapability } from "../registry";
 
 const holdId = z.object({ hold_id: z.string().min(1) });
 
@@ -57,7 +58,7 @@ export const agentCapabilities = [
         orderBy: { createdAt: "desc" },
         take: 50,
       });
-      return json({ success: true, data: rows });
+      return json({ success: true, data: rows.map((r) => ({ ...r, title: getCapability(r.capability)?.title ?? r.capability })) });
     },
   }),
   defineCapability({

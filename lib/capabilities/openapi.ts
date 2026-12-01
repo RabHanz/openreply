@@ -88,6 +88,9 @@ function operation(cap: Capability) {
     tags: [cap.area],
     "x-scope": cap.scope,
     "x-mcp-tool": cap.tool,
+    "x-capability": cap.name,
+    ...(cap.hold ? { "x-held-for-agents": true } : {}),
+    ...(cap.sideEffect ? { "x-idempotency-key": "required" } : {}),
     "x-annotations": cap.annotations,
     parameters,
     ...(bodyless
