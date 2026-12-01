@@ -101,6 +101,7 @@ Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway
 | `INSTAGRAM_APP_SECRET` | From the Meta app. |
 | `FACEBOOK_APP_SECRET` | From the Meta app. |
 | `WEBHOOK_VERIFY_TOKEN` | Any random string. You paste the same value into Meta's webhook config. |
+| `SLIPNOTE_HOSTED` | Leave unset when you run your own copy: every feature is on. Set to `1` only on the hosted service, where each workspace's `plan` decides smart replies, extra Instagram accounts, A/B DMs, integrations and team seats (`lib/entitlements.ts`). |
 
 `ENCRYPTION_KEY` must be exactly 64 hex characters or the app throws on boot.
 

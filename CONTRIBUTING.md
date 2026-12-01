@@ -26,6 +26,10 @@ Run the worker in a second terminal, since it is what sends the DMs:
 npm run worker
 ```
 
+## Licence of your contribution
+
+Slipnote's new code is AGPL-3.0. By opening a pull request you agree that your contribution is licensed under AGPL-3.0, and you also grant the maintainer a perpetual, worldwide, royalty-free licence to use, change and relicense it, including under a commercial licence. You keep the copyright. If you cannot agree to this, say so in the pull request before it is merged.
+
 ## Before you open a pull request
 
 Branch from `main`, keep the change focused on one thing, and make sure these pass:

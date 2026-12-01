@@ -8,6 +8,7 @@
 import { createSign } from "node:crypto";
 import { prisma } from "@/lib/db/client";
 import { decryptToken } from "@/lib/meta/oauth";
+import { workspaceHas } from "@/lib/entitlements";
 
 export type LeadPush = {
   workspaceId: string;
@@ -109,6 +110,7 @@ export async function sendCapiEvent(
 
 /** Every integration the workspace and account have set up, for one captured lead. */
 export async function pushLead(lead: LeadPush): Promise<void> {
+  if (!(await workspaceHas(lead.workspaceId, "integrations"))) return;
   const [ws, account] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: lead.workspaceId },

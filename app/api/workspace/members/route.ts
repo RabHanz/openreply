@@ -11,6 +11,7 @@ import {
   canManageWorkspace,
   getCurrentWorkspaceContext,
 } from "@/lib/workspace-access";
+import { PLAN_REQUIRED_STATUS, planRequiredBody, workspaceHas } from "@/lib/entitlements";
 
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -111,6 +112,10 @@ export async function POST(request: NextRequest) {
       { success: false, error: "Invalid invitation", details: parsed.error.flatten() },
       { status: 400 }
     );
+  }
+
+  if (!(await workspaceHas(context.workspaceId, "team_seats"))) {
+    return NextResponse.json(planRequiredBody("team_seats"), { status: PLAN_REQUIRED_STATUS });
   }
 
   const email = normalizeInvitationEmail(parsed.data.email);

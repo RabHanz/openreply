@@ -1,3 +1,5 @@
+import { workspaceHas } from "@/lib/entitlements";
+
 /**
  * Tell the owner's own systems what happened (Zapier, Make, n8n, a Google
  * Sheets Apps Script): one JSON POST per event to the account's webhook URL.
@@ -13,8 +15,12 @@ export type OutgoingEvent = {
   data?: Record<string, unknown>;
 };
 
-export async function emitEvent(url: string | null | undefined, event: OutgoingEvent): Promise<void> {
-  if (!url) return;
+export async function emitEvent(
+  url: string | null | undefined,
+  event: OutgoingEvent,
+  workspaceId: string
+): Promise<void> {
+  if (!url || !(await workspaceHas(workspaceId, "integrations"))) return;
   try {
     await fetch(url, {
       method: "POST",

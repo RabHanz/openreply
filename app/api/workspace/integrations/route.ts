@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
 import { encryptToken } from "@/lib/meta/oauth";
+import { PLAN_REQUIRED_STATUS, planRequiredBody, workspaceHas } from "@/lib/entitlements";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,9 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? "Invalid request" }, { status: 400 });
   }
   const d = parsed.data;
+  if ((d.hubspotToken || d.sheetsServiceAccount) && !(await workspaceHas(context.workspaceId, "integrations"))) {
+    return NextResponse.json(planRequiredBody("integrations"), { status: PLAN_REQUIRED_STATUS });
+  }
   const secret = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() ? encryptToken(v.trim()) : null);
   await prisma.workspace.update({
     where: { id: context.workspaceId },

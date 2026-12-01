@@ -104,8 +104,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
 ## Credits
 
-Slipnote is forked from [diwenne/openreply](https://github.com/diwenne/openreply) by Diwen Huang (MIT). That project was itself forked from [instagram-comment-to-dm](https://github.com/im-anishraj/instagram-comment-to-dm) by Anish Raj (MIT). The licence and its copyright lines are kept in [LICENSE](LICENSE).
+Slipnote is forked from [diwenne/openreply](https://github.com/diwenne/openreply) by Diwen Huang (MIT). That project was itself forked from [instagram-comment-to-dm](https://github.com/im-anishraj/instagram-comment-to-dm) by Anish Raj (MIT). Their MIT licence and copyright lines are kept in [LICENSE-MIT](LICENSE-MIT).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+New code is AGPL-3.0 ([LICENSE](LICENSE)); the upstream code and every commit up to a6a71f4 stay MIT ([LICENSE-MIT](LICENSE-MIT)).
