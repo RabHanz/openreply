@@ -11,6 +11,7 @@ import {
   type HandlerResult,
 } from "./core";
 import { getCapability } from "./registry";
+import { notifyWorkspace } from "@/lib/notify";
 
 export type RunOptions = {
   /** Why the agent is doing this. Required on every agent write; shown beside the row. */
@@ -137,6 +138,12 @@ export async function runCapability(
       },
     });
     await recordAction(ctx, cap, "held", reason, entityFor(cap, input, null));
+    void notifyWorkspace(ctx.workspaceId, "holds", {
+      title: `${agent.agent} needs you`,
+      body: `${cap.title}${reason ? `: ${reason}` : ""}. Nothing happens until you confirm.`,
+      url: `/settings/agents?hold=${hold.id}`,
+      tag: `hold-${hold.id}`,
+    });
     return {
       kind: "held",
       status: 202,

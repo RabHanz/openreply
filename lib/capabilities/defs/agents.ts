@@ -17,6 +17,7 @@ import {
 } from "../core";
 import { mintKey } from "../keys";
 import { provenanceLabel } from "../provenance";
+import { assertPublicUrl } from "@/lib/net/public-url";
 import { WEBHOOK_EVENTS, deliver, encryptSecret, newWebhookSecret } from "@/lib/webhooks";
 import { runCapability } from "../run";
 import { getCapability } from "../registry";
@@ -242,6 +243,9 @@ export const agentCapabilities = [
     entity: entityById("webhook"),
     handler: async (ctx, input) => {
       managersOnly(ctx.role);
+      await assertPublicUrl(input.url).catch((e: Error) => {
+        throw new CapabilityError("invalid_input", e.message);
+      });
       const secret = newWebhookSecret();
       const row = await prisma.webhookEndpoint.create({
         data: { workspaceId: ctx.workspaceId, url: input.url, events: input.events, description: input.description, secret: encryptSecret(secret) },

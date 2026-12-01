@@ -6,3 +6,6 @@ node_modules
 __tests__
 docs
 *.md
+android
+ios
+native

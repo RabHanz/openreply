@@ -44,7 +44,21 @@ function publishDmEvents(base: PrismaClient, operation: string, args: DmLogArgs,
       error: row.errorMessage ?? null,
     };
     if (row.status === "SENT") await publishEvent(row.workspaceId, "dm.sent", data);
-    if (row.status === "FAILED") await publishEvent(row.workspaceId, "dm.failed", data);
+    if (row.status === "FAILED") {
+      await publishEvent(row.workspaceId, "dm.failed", data);
+      const { notifyWorkspace } = await import("@/lib/notify");
+      await notifyWorkspace(
+        row.workspaceId,
+        "failures",
+        {
+          title: "A reply did not send",
+          body: `${row.commenterName ? `@${row.commenterName}` : "Someone"} commented${row.matchedKeyword ? ` "${row.matchedKeyword}"` : ""} and the DM failed${row.errorMessage ? `: ${row.errorMessage}` : ""}.`,
+          url: "/logs",
+          tag: "failures",
+        },
+        "failures"
+      );
+    }
   })().catch(() => undefined);
 }
 

@@ -3,6 +3,7 @@ import { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import { workspaceHas } from "@/lib/entitlements";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
+import { postToPublicUrl } from "@/lib/net/public-url";
 
 /**
  * Signed webhooks so agents can react without polling. Each delivery is a row:
@@ -37,21 +38,19 @@ export async function deliver(deliveryId: string): Promise<boolean> {
   let code: number | null = null;
   let error: string | null = null;
   try {
-    const res = await fetch(d.endpoint.url, {
-      method: "POST",
-      headers: {
+    const res = await postToPublicUrl(
+      d.endpoint.url,
+      {
         "Content-Type": "application/json",
         "User-Agent": "Slipnote-Webhook/2",
         "Slipnote-Event": d.event,
         "Slipnote-Delivery": d.id,
         "Slipnote-Signature": signPayload(decryptToken(d.endpoint.secret), body),
       },
-      body,
-      signal: AbortSignal.timeout(5000),
-      redirect: "manual",
-    });
+      body
+    );
     code = res.status;
-    if (!res.ok) error = `HTTP ${res.status}`;
+    if (res.status < 200 || res.status >= 300) error = `HTTP ${res.status}`;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

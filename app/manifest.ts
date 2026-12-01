@@ -1,23 +1,33 @@
 import type { MetadataRoute } from "next";
+import { brand } from "@/lib/brand";
 
-// Lets a self-hosted instance be installed to the home screen: on iOS via
-// Share -> "Add to Home Screen", on Android through the install prompt. It then
-// opens standalone, without browser chrome, which makes checking campaigns from
-// a phone practical.
+// Installable on Android and desktop through the install prompt, and on iOS
+// via Share -> "Add to Home Screen". Icons come from scripts/build-icons.ts.
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Slipnote",
-    short_name: "Slipnote",
+    id: "/overview",
+    name: brand.name,
+    short_name: brand.name,
     description: "Instagram comment-to-DM automation",
     start_url: "/overview",
+    scope: "/",
     display: "standalone",
-    orientation: "portrait",
-    background_color: "#f1ece2",
-    theme_color: "#f1ece2",
+    background_color: brand.paper,
+    theme_color: brand.paper,
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icon-maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
-  };
+    shortcuts: [
+      { name: "Needs you", url: "/settings/agents", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+      { name: "New keyword", url: "/campaigns/new", icons: [{ src: "/icon-192.png", sizes: "192x192" }] },
+    ],
+    share_target: {
+      action: "/share",
+      method: "GET",
+      params: { title: "title", text: "text", url: "url" },
+    },
+  } as MetadataRoute.Manifest;
 }

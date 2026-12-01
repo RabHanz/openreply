@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import AccountSelect from "@/components/account-select";
 import StatCard from "@/components/stat-card";
+import { InstallCard } from "@/components/pwa";
 import FollowerChart from "@/components/follower-chart";
 import type { OverviewResponse } from "@/lib/capabilities/handlers/overview";
 
@@ -107,6 +108,7 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-8">
+      <InstallCard />
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold text-foreground">Overview</h1>

@@ -59,6 +59,14 @@ export default function AgentsPage() {
   }, []);
   useEffect(load, [load]);
 
+  // A "needs you" notification links to ?hold=<id>: bring that one into view once loaded.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("hold");
+    if (id && holds.some((h) => h.id === id)) {
+      window.location.hash = `hold-${id}`;
+    }
+  }, [holds]);
+
   async function act(fn: () => Promise<unknown>, done: string) {
     setNote(null);
     try {
@@ -92,7 +100,7 @@ export default function AgentsPage() {
           <h2 className="text-base font-semibold">Waiting for your OK</h2>
           <p className="text-xs text-muted">Nothing below has happened. Each runs only when you confirm it.</p>
           {holds.map((h) => (
-            <div key={h.id} className="space-y-2 border-t border-border pt-3">
+            <div key={h.id} id={`hold-${h.id}`} className="scroll-mt-24 space-y-2 border-t border-border pt-3 target:ring-2 target:ring-accent">
               <p className="text-sm">
                 <span className="font-semibold">{h.agent}</span> through {h.client} asks to {h.title.toLowerCase()}
                 {h.reason ? `, because: ` : ""}

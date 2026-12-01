@@ -1,5 +1,7 @@
+import { brand } from "@/lib/brand";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { PwaRuntime } from "@/components/pwa";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
@@ -47,7 +49,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f1ece2",
+  themeColor: brand.paper,
   width: "device-width",
   initialScale: 1,
   // Installed on iOS the app owns the full screen, notch included; the safe
@@ -62,12 +64,22 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`h-full ${display.variable} ${sans.variable} ${mono.variable}`}>
+      <head>
+        {/* The browser can offer install before React hydrates; keep that one event for the install card. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__slipnoteInstall=e;dispatchEvent(new Event('slipnote-install'))})",
+          }}
+        />
+      </head>
       <body
         className="min-h-full bg-background text-foreground font-sans antialiased"
         // Clears the home indicator when installed; 0 everywhere else.
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {children}
+        <PwaRuntime />
         <Analytics />
       </body>
     </html>

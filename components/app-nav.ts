@@ -59,6 +59,7 @@ export const sections: NavSection[] = [
 export const accountPages: NavPage[] = [
   { label: "Settings", href: "/settings" },
   { label: "Integrations", href: "/settings/integrations" },
+  { label: "Notifications", href: "/settings/notifications" },
   { label: "Diagnostics", href: "/diagnostics" },
 ];
 
@@ -68,6 +69,7 @@ const titles: Record<string, string> = {
   "/automations/new": "New keyword",
   "/settings": "Settings",
   "/settings/integrations": "Integrations",
+  "/settings/notifications": "Notifications",
   "/diagnostics": "Diagnostics",
 };
 

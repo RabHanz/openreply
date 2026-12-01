@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { refreshLongLivedToken } from "@/lib/meta/client";
+import { notifyWorkspace } from "@/lib/notify";
 
 const DAYS_BEFORE_EXPIRY = 10;
 
@@ -87,6 +88,18 @@ export async function GET(request: NextRequest) {
           },
         },
       });
+
+      await notifyWorkspace(
+        account.workspaceId,
+        "reconnect",
+        {
+          title: `@${account.username} needs reconnecting`,
+          body: "Instagram would not renew the sign-in. Reconnect it so replies keep going out.",
+          url: "/overview",
+          tag: `reconnect-${account.id}`,
+        },
+        `reconnect-${account.id}`
+      );
 
       results.push({
         instagramAccountId: account.id,

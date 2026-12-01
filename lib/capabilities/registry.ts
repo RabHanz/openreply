@@ -5,6 +5,7 @@ import { audienceCapabilities } from "./defs/audience";
 import { insightCapabilities } from "./defs/insights";
 import { workspaceCapabilities } from "./defs/workspace";
 import { agentCapabilities } from "./defs/agents";
+import { notificationCapabilities } from "./defs/notifications";
 
 let all: Capability[] | null = null;
 
@@ -17,6 +18,7 @@ export function capabilities(): Capability[] {
     ...audienceCapabilities,
     ...workspaceCapabilities,
     ...agentCapabilities,
+    ...notificationCapabilities,
   ] as Capability[];
   return all;
 }

@@ -139,6 +139,10 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
   const [postId, setPostId] = useState<string | null>(null);
   const [postUrl, setPostUrl] = useState<string | null>(null);
   const [postThumb, setPostThumb] = useState<string | null>(null);
+  // A post shared into Slipnote from the share sheet arrives as ?post=<link>.
+  const [sharedPostUrl] = useState<string | null>(() =>
+    mode === "new" && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("post") : null
+  );
   const [postCaption, setPostCaption] = useState("");
 
   // Post IDs already tied to another automation on this account, so the picker
@@ -752,6 +756,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                 selectedPostId={postId}
                 instagramAccountId={selectedAccountId}
                 usedPostIds={usedPosts}
+                preselectUrl={sharedPostUrl}
                 onSelect={handlePostSelect}
               />
             </div>
