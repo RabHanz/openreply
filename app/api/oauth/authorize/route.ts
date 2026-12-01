@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
+import { getBaseUrl } from "@/lib/env";
 import { issueCode } from "@/lib/capabilities/oauth";
 import { canManageWorkspace, getCurrentWorkspaceContext } from "@/lib/workspace-access";
 
@@ -7,6 +8,11 @@ export const dynamic = "force-dynamic";
 
 /** The consent form posts here: Allow issues a one-time code, Deny says so to the client. */
 export async function POST(request: NextRequest) {
+  // Only our own consent page may post here (the session cookie is SameSite=Lax too).
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(getBaseUrl()).origin) {
+    return NextResponse.json({ error: "invalid_request" }, { status: 403 });
+  }
   const form = await request.formData();
   const get = (k: string) => String(form.get(k) ?? "");
   const client = await prisma.oAuthClient.findUnique({ where: { id: get("client_id") } });
