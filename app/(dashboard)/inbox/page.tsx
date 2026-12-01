@@ -16,8 +16,8 @@ import { useSearchParams } from "next/navigation";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import SmartRepliesPanel from "@/components/smart-replies-panel";
 import { readCache, writeCache } from "@/lib/client-cache";
-import type { ConversationListItem } from "@/app/api/instagram/conversations/route";
-import type { ThreadMessage } from "@/app/api/instagram/conversations/[id]/route";
+import type { ConversationListItem } from "@/lib/capabilities/handlers/conversations";
+import type { ThreadMessage } from "@/lib/capabilities/handlers/conversation";
 import {
   formatTimeLeft,
   windowFromMessages,

@@ -10,6 +10,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
+import { needsYou } from "@/lib/today";
 
 interface Day {
   date: string;
@@ -358,61 +359,3 @@ function Chart({ days }: { days: Day[] }) {
   );
 }
 
-interface Need {
-  figure: string;
-  text: string;
-  action: string;
-  href: string;
-}
-
-function needsYou(stats: TodayStats): Need[] {
-  const needs: Need[] = [];
-  if (stats.pendingApprovals > 0) {
-    needs.push({
-      figure: String(stats.pendingApprovals),
-      text: `${stats.pendingApprovals === 1 ? "reply waits" : "replies wait"} for your OK before going out.`,
-      action: "Review",
-      href: "/inbox?view=smart",
-    });
-  }
-  if (stats.week.failed > 0) {
-    needs.push({
-      figure: String(stats.week.failed),
-      text: `${stats.week.failed === 1 ? "note" : "notes"} failed to send this week.`,
-      action: "See which",
-      href: "/logs?status=FAILED",
-    });
-  }
-  for (const account of stats.instagramAccounts) {
-    if (account.webhookSubscribed === false) {
-      needs.push({
-        figure: "!",
-        text: `@${account.username} is not receiving comments yet.`,
-        action: "Check",
-        href: "/diagnostics",
-      });
-    }
-    if (account.tokenExpiresAt) {
-      const daysLeft = Math.ceil(
-        (new Date(account.tokenExpiresAt).getTime() - Date.now()) / 86_400_000,
-      );
-      if (daysLeft <= 14) {
-        needs.push({
-          figure: String(Math.max(daysLeft, 0)),
-          text: `${daysLeft === 1 ? "day" : "days"} until @${account.username} needs reconnecting.`,
-          action: "Reconnect",
-          href: "/settings",
-        });
-      }
-    }
-  }
-  if (stats.instagramAccounts.length > 0 && stats.activeAutomations === 0) {
-    needs.push({
-      figure: "0",
-      text: "keywords are listening, so comments get no reply.",
-      action: "Add one",
-      href: "/campaigns/new",
-    });
-  }
-  return needs;
-}
