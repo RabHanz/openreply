@@ -1,9 +1,10 @@
 import { EMAIL_PROVIDER_ID, signIn } from "@/lib/auth";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { DemoNotice } from "@/components/demo-notice";
+import { SlipnoteMark } from "@/components/brand-mark";
 
 export const metadata = {
-  title: "Login - OpenReply",
+  title: "Login - Slipnote",
   description: "Sign in to manage Instagram comment-to-DM campaigns.",
 };
 
@@ -38,11 +39,13 @@ export default async function LoginPage({
   return (
     <div className="min-h-screen flex items-center justify-center px-6">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-2xl font-semibold text-foreground">
-            OpenReply · Meliura
+        <div className="mb-8">
+          <SlipnoteMark className="h-10 w-10" />
+          <p className="label-mono mt-6">Comment in, DM out</p>
+          <h1 className="mt-2 text-5xl italic leading-none text-foreground">
+            Slipnote
           </h1>
-          <p className="text-muted text-sm leading-relaxed mt-2">
+          <p className="text-muted text-sm leading-relaxed mt-3 max-w-sm">
             {selectedTemplate
               ? `Sign in to use the ${selectedTemplate.title} template.`
               : "Enter your email and we will send you a sign-in link. No password."}
@@ -51,7 +54,7 @@ export default async function LoginPage({
 
         <DemoNotice variant="panel" />
 
-        <div className="panel rounded p-8 shadow-black/40">
+        <div className="panel rounded-sm p-8">
           {selectedTemplate && !checkEmail && (
             <div className="mb-5 border border-accent/20 bg-accent/10 p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-accent">
@@ -65,7 +68,7 @@ export default async function LoginPage({
 
           {refused && (
             <div className="mb-5 rounded border border-warning/20 bg-warning/10 p-4 text-sm text-warning">
-              That email is not on the list for this OpenReply. Ask Rabee to add it, then try
+              That email is not on the list for this workspace. Ask Rabee to add it, then try
               again with the same address.
             </div>
           )}
@@ -100,13 +103,13 @@ export default async function LoginPage({
                   required
                   autoComplete="email"
                   placeholder="you@company.com"
-                  className="w-full px-4 py-3 rounded bg-surface border border-border text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none transition-colors"
+                  className="w-full px-4 py-3 rounded bg-surface border border-border text-sm text-foreground placeholder:text-muted/70 focus:border-accent focus:outline-none transition-colors"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 rounded bg-accent px-6 py-3.5 text-sm font-semibold text-white shadow-indigo-500/25 transition-all hover:shadow-indigo-500/30"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-sm bg-accent px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
               >
                 Send me a sign-in link
               </button>

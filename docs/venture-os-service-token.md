@@ -1,6 +1,6 @@
 # The service-token route, and what this fork changes
 
-This fork adds one route to OpenReply and nothing else:
+This fork adds one route to Slipnote and nothing else:
 
 ```
 POST /api/service/capture-flows

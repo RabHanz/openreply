@@ -396,7 +396,7 @@ export default function CampaignDetailPage() {
 function Summary({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-2">
-      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+      <h2 className="label-mono !text-foreground">{title}</h2>
       {children}
     </div>
   );

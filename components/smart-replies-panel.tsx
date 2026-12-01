@@ -84,7 +84,7 @@ export default function SmartRepliesPanel({ accountId }: { accountId: string }) 
 
       {waiting.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">
+          <h2 className="label-mono !text-foreground">
             Waiting for you ({waiting.length})
           </h2>
           <p className="text-xs text-muted">
@@ -149,7 +149,7 @@ export default function SmartRepliesPanel({ accountId }: { accountId: string }) 
 
       {rest.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-semibold text-foreground">History</h2>
+          <h2 className="label-mono !text-foreground">History</h2>
           {rest.map((item) => (
             <div key={item.id} className="space-y-2 rounded border border-border p-3">
               <Comment item={item} />

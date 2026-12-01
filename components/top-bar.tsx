@@ -10,6 +10,10 @@ import { usePathname } from "next/navigation";
 
 const pageTitles: Record<string, string> = {
   "/dashboard": "Dashboard",
+  "/overview": "Overview",
+  "/inbox": "Inbox",
+  "/leads": "Leads",
+  "/broadcasts": "Broadcasts",
   "/campaigns": "Campaigns",
   "/campaigns/new": "New Campaign",
   "/automations": "Campaigns",
@@ -52,7 +56,7 @@ export default function TopBar({
         >
           Menu
         </button>
-        <h1 className="truncate text-base font-semibold sm:text-lg">{title}</h1>
+        <h1 className="truncate text-xl sm:text-2xl">{title}</h1>
       </div>
 
       {instagramAccountCount > 0 ? (

@@ -30,7 +30,7 @@ export async function runHttpStep(url: string, payload: Record<string, unknown>)
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "OpenReply-Flow/1" },
+      headers: { "Content-Type": "application/json", "User-Agent": "Slipnote-Flow/1" },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),
     });
