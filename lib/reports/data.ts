@@ -30,6 +30,7 @@ export async function getCampaignReportBySlug(shareSlug: string) {
     where: {
       reportShareSlug: shareSlug,
       reportShareEnabled: true,
+      deletedAt: null,
     },
     select: {
       id: true,

@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import AccountSelect from "@/components/account-select";
 import StatCard from "@/components/stat-card";
 import FollowerChart from "@/components/follower-chart";
-import type { OverviewResponse } from "@/app/api/instagram/overview/route";
+import type { OverviewResponse } from "@/lib/capabilities/handlers/overview";
 
 function formatNumber(n: number | null): string {
   if (n === null) return "—";

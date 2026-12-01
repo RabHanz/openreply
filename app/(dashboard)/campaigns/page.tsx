@@ -14,6 +14,8 @@ import { readCache, writeCache } from "@/lib/client-cache";
 
 interface Campaign {
   id: string;
+  // Set when an agent made or last changed it: "Added by Claude through Claude Code: …"
+  provenance?: { label: string } | null;
   name: string;
   goal: string | null;
   postId: string | null;
@@ -458,6 +460,7 @@ export default function CampaignsPage() {
                 <p className="mb-1 font-display text-3xl leading-tight text-foreground">
                   {auto.matchAnyWord ? "Any comment" : auto.keywords.join(" · ")}
                 </p>
+                {auto.provenance && <p className="mb-1 text-xs text-muted">{auto.provenance.label}</p>}
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <h3 className="text-sm text-muted truncate">{auto.name}</h3>
                   <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted">

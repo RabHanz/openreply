@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
 
-const { mockGetMessages, mockSend } = vi.hoisted(() => ({
+const { mockGetMessages, mockSend, mockSlot } = vi.hoisted(() => ({
   mockGetMessages: vi.fn(),
   mockSend: vi.fn(),
+  mockSlot: vi.fn(),
 }));
+
+vi.mock("@/lib/utils/rate-limiter", () => ({ reserveDMSlot: mockSlot }));
 
 vi.mock("@/lib/auth", () => ({ getCurrentWorkspaceId: async () => "ws_1" }));
 vi.mock("@/lib/instagram-accounts", () => ({
@@ -24,15 +26,14 @@ vi.mock("@/lib/meta/client", () => ({
   plainMetaError: (_e: unknown, f: string) => f,
 }));
 
-import { POST } from "@/app/api/instagram/conversations/route";
+import { POST } from "@/lib/capabilities/handlers/conversations";
+import type { CapabilityContext } from "@/lib/capabilities/core";
 
+const ctx = { userId: "u1", workspaceId: "ws_1", workspace: {}, role: "OWNER", actor: { kind: "person" } } as unknown as CapabilityContext;
+
+// The send capability's handler: the app route and /api/v1 and /mcp all run this.
 function post(body: object) {
-  return POST(
-    new NextRequest("http://x/api/instagram/conversations", {
-      method: "POST",
-      body: JSON.stringify(body),
-    })
-  );
+  return POST(ctx, body);
 }
 
 const body = { conversationId: "c1", recipientId: "ig_them", text: "hi" };
@@ -41,6 +42,7 @@ describe("inbox reply", () => {
   beforeEach(() => {
     mockGetMessages.mockReset();
     mockSend.mockReset().mockResolvedValue({ recipient_id: "ig_them", message_id: "m" });
+    mockSlot.mockReset().mockResolvedValue({ allowed: true });
   });
 
   it("sends while the 24-hour window is open", async () => {
@@ -59,6 +61,7 @@ describe("inbox reply", () => {
     ]);
     const res = await post(body);
     expect(res.status).toBe(409);
+    expect(res).toMatchObject({ body: { code: "window_closed" } });
     expect(mockSend).not.toHaveBeenCalled();
   });
 
@@ -68,6 +71,17 @@ describe("inbox reply", () => {
     ]);
     const res = await post({ ...body, recipientId: "ig_stranger" });
     expect(res.status).toBe(400);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("inbox reply, Meta's hourly cap", () => {
+  it("refuses with rate_limited when the account is at the cap, without calling Instagram", async () => {
+    mockSend.mockReset();
+    mockSlot.mockReset().mockResolvedValue({ allowed: false });
+    mockGetMessages.mockResolvedValue([{ id: "1", from: { id: "ig_them" }, created_time: new Date().toISOString() }]);
+    const res = await post(body);
+    expect(res).toMatchObject({ status: 429, body: { code: "rate_limited" } });
     expect(mockSend).not.toHaveBeenCalled();
   });
 });

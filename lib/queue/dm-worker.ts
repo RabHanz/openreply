@@ -179,6 +179,7 @@ import {
   renderMessageWithTracking,
   renderMessageWithoutLink,
 } from "@/lib/tracking/message";
+import { publishEvent } from "@/lib/webhooks";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
@@ -613,6 +614,14 @@ async function handleLeadAnswer(
       value,
       campaignName: automation.name,
     });
+    void publishEvent(automation.workspaceId, "lead.captured", {
+      campaign_id: automation.id,
+      instagram_account_id: automation.instagramAccountId,
+      contact_id: senderId,
+      username: commenterName ?? null,
+      kind,
+      value,
+    });
     await emitEvent(automation.instagramAccount.outgoingWebhookUrl, {
       event: "lead_captured",
       account: automation.instagramAccount.username,
@@ -928,6 +937,17 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     const alreadyDmd = existingLog?.status === "SENT";
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
     const needsDm = !alreadyDmd;
+    if (!existingLog) {
+      void publishEvent(automation.workspaceId, "comment.matched", {
+        campaign_id: automation.id,
+        instagram_account_id: automation.instagramAccountId,
+        comment_id: commentId,
+        commenter_id: commenterId,
+        commenter_name: commenterName ?? null,
+        comment_text: commentText,
+        keyword: matchResult.matchedKeyword ?? null,
+      });
+    }
 
     // Skip only when there is genuinely nothing left to do. A comment whose DM
     // already sent but whose public reply never posted (e.g. it hit a rate

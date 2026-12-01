@@ -93,6 +93,11 @@ model Workspace {
   webhookEvents     WebhookEvent[]
   operationalEvents OperationalEvent[]
   mediaFiles        MediaFile[]
+  apiKeys           ApiKey[]
+  agentActions      AgentAction[]
+  heldActions       HeldAction[]
+  idempotencyKeys   IdempotencyRecord[]
+  webhookEndpoints  WebhookEndpoint[]
 
   @@index([ownerId])
 }
@@ -304,6 +309,8 @@ model Automation {
   postsAfter             DateTime?
   captionMustHaveKeyword Boolean  @default(false)
   isActive       Boolean @default(true)
+  // Recently deleted: kept 30 days so a person or an agent can restore it, then purged.
+  deletedAt      DateTime?
   wholeWordMatch Boolean @default(true)
   // Smart replies: read each comment, forgive typos, answer sentences and
   // questions in the account's voice, ignore spam and abuse.
@@ -648,4 +655,155 @@ model Broadcast {
   instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+// ---- Agents and API (lib/capabilities) ----
+
+/// A workspace API key, or an OAuth access token issued to an MCP client.
+/// Only the SHA-256 of the secret is stored; the secret is shown once.
+model ApiKey {
+  id              String    @id @default(cuid())
+  workspaceId     String
+  createdByUserId String
+  /// The agent's name as shown in provenance labels, e.g. "Claude".
+  name            String
+  /// "key" (made in Settings) or "oauth" (an MCP client signed in).
+  kind            String    @default("key")
+  /// The client it was issued to, e.g. "Claude Code".
+  client          String?
+  prefix          String
+  hash            String    @unique
+  scopes          String[]
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+/// Provenance: every write an agent made, with its reason. The UI shows the
+/// latest one beside the row ("Added by Claude through Claude Code: …").
+model AgentAction {
+  id          String   @id @default(cuid())
+  workspaceId String
+  apiKeyId    String?
+  agent       String
+  client      String
+  capability  String
+  entityType  String?
+  entityId    String?
+  reason      String?
+  /// ok | held | dry_run | refused
+  outcome     String
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, entityType, entityId])
+}
+
+/// A destructive or outward action an agent proposed. Nothing runs until it is confirmed.
+model HeldAction {
+  id          String    @id @default(cuid())
+  workspaceId String
+  apiKeyId    String?
+  agent       String
+  client      String
+  capability  String
+  input       Json
+  preview     Json
+  reason      String?
+  /// pending | confirmed | cancelled | expired | failed
+  status      String    @default("pending")
+  result      Json?
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+  decidedAt   DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status])
+}
+
+/// One row per idempotency key, so a retried agent call never sends twice.
+model IdempotencyRecord {
+  id          String   @id @default(cuid())
+  workspaceId String
+  key         String
+  capability  String
+  /// running | done
+  status      String   @default("running")
+  httpStatus  Int?
+  response    Json?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, key])
+}
+
+/// A signed webhook endpoint: Slipnote POSTs events to it.
+model WebhookEndpoint {
+  id          String    @id @default(cuid())
+  workspaceId String
+  url         String
+  /// Encrypted with the token key (lib/meta/oauth encryptToken).
+  secret      String
+  events      String[]
+  description String?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([workspaceId])
+}
+
+model WebhookDelivery {
+  id            String    @id @default(cuid())
+  endpointId    String
+  workspaceId   String
+  event         String
+  payload       Json
+  /// pending | delivered | failed (gave up)
+  status        String    @default("pending")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  responseCode  Int?
+  error         String?
+  createdAt     DateTime  @default(now())
+  deliveredAt   DateTime?
+
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([endpointId, createdAt])
+  @@index([status, nextAttemptAt])
+}
+
+/// MCP clients that registered themselves (OAuth dynamic client registration).
+model OAuthClient {
+  id           String   @id @default(cuid())
+  name         String
+  redirectUris String[]
+  createdAt    DateTime @default(now())
+}
+
+/// A one-time authorization code (PKCE), exchanged for an ApiKey of kind "oauth".
+model OAuthCode {
+  id            String    @id @default(cuid())
+  codeHash      String    @unique
+  clientId      String
+  workspaceId   String
+  userId        String
+  scopes        String[]
+  codeChallenge String
+  redirectUri   String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
 }

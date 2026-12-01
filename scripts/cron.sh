@@ -56,6 +56,7 @@ while true; do
         last_slot="$hhmm"
         call attach-next-reel
         call broadcasts
+        call agent-housekeeping
       fi
       ;;
   esac

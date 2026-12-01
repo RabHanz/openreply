@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import type { SmartReplyItem } from "@/app/api/smart-replies/route";
+import type { SmartReplyItem } from "@/lib/capabilities/handlers/smart-replies";
 
 const CATEGORY_LABEL: Record<string, string> = {
   keyword_only: "Just the word",
