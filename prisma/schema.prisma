@@ -23,6 +23,8 @@ model User {
   ownedWorkspaces   Workspace[]       @relation("WorkspaceOwner")
   workspaceMembers  WorkspaceMember[]
   sentInvitations   WorkspaceInvitation[] @relation("WorkspaceInvitationsSent")
+  pushSubscriptions PushSubscription[]
+  notificationPreference NotificationPreference?
 }
 
 model Account {
@@ -806,4 +808,35 @@ model OAuthCode {
   expiresAt     DateTime
   usedAt        DateTime?
   createdAt     DateTime  @default(now())
+}
+
+/// A device that gets "needs you" notifications: a browser's Web Push
+/// subscription (endpoint + keys) or a native app's FCM/APNs token.
+model PushSubscription {
+  id          String    @id @default(cuid())
+  userId      String
+  /// web (a browser's Web Push subscription) | fcm (the native app, Android and iOS through Firebase)
+  kind        String
+  /// Web Push endpoint URL, or the native device token.
+  endpoint    String    @unique
+  p256dh      String?
+  auth        String?
+  label       String?
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Which notifications a person wants on their devices. No row = all on.
+model NotificationPreference {
+  userId    String   @id
+  holds     Boolean  @default(true)
+  failures  Boolean  @default(true)
+  reconnect Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

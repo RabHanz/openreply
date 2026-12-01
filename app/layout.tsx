@@ -1,5 +1,7 @@
+import { brand } from "@/lib/brand";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { PwaRuntime } from "@/components/pwa";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
@@ -47,7 +49,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f1ece2",
+  themeColor: brand.paper,
   width: "device-width",
   initialScale: 1,
   // Installed on iOS the app owns the full screen, notch included; the safe
@@ -68,6 +70,7 @@ export default function RootLayout({
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {children}
+        <PwaRuntime />
         <Analytics />
       </body>
     </html>

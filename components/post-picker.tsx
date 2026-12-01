@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { shortcodeOf } from "@/lib/share";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 const PAGE_SIZE = 60;
@@ -29,6 +30,8 @@ interface PostPickerProps {
   instagramAccountId?: string | null;
   /** postId -> name of the campaign already using it. Flagged in the grid. */
   usedPostIds?: Record<string, string>;
+  /** A post link shared into the app: selected once the library loads. */
+  preselectUrl?: string | null;
   onSelect: (
     postId: string,
     postUrl?: string,
@@ -41,6 +44,7 @@ export default function PostPicker({
   selectedPostId,
   instagramAccountId,
   usedPostIds,
+  preselectUrl,
   onSelect,
 }: PostPickerProps) {
   const [posts, setPosts] = useState<InstagramPost[]>([]);
@@ -98,6 +102,17 @@ export default function PostPicker({
     };
   }, [instagramAccountId]);
 
+  // A shared link picks its post once, then the person is free to change it.
+  const [preselect, setPreselect] = useState<"pending" | "done" | "missing">(preselectUrl ? "pending" : "done");
+  useEffect(() => {
+    if (preselect !== "pending" || loading) return;
+    const code = shortcodeOf(preselectUrl);
+    const hit = posts.find((p) => code && shortcodeOf(p.permalink) === code);
+    if (hit) onSelect(hit.id, hit.permalink, hit.thumbnail_url ?? hit.media_url, hit.caption);
+    /* eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot match after load */
+    setPreselect(hit ? "done" : "missing");
+  }, [preselect, loading, posts, preselectUrl, onSelect]);
+
   if (loading) {
     return (
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -151,6 +166,11 @@ export default function PostPicker({
         />
         <span className="shrink-0 text-xs text-muted">{posts.length}</span>
       </div>
+      {preselect === "missing" && (
+        <p className="text-xs text-warning" role="status">
+          The post you shared isn&apos;t on this account. Pick one below, or switch accounts.
+        </p>
+      )}
       {visible.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted">
           No posts match &ldquo;{query}&rdquo;
