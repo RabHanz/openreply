@@ -1,4 +1,5 @@
 import { workspaceHas } from "@/lib/entitlements";
+import { postToPublicUrl } from "@/lib/net/public-url";
 
 /**
  * Tell the owner's own systems what happened (Zapier, Make, n8n, a Google
@@ -22,12 +23,11 @@ export async function emitEvent(
 ): Promise<void> {
   if (!url || !(await workspaceHas(workspaceId, "integrations"))) return;
   try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "Slipnote-Webhook/1" },
-      body: JSON.stringify({ ...event, at: new Date().toISOString() }),
-      signal: AbortSignal.timeout(5000),
-    });
+    await postToPublicUrl(
+      url,
+      { "Content-Type": "application/json", "User-Agent": "Slipnote-Webhook/1" },
+      JSON.stringify({ ...event, at: new Date().toISOString() })
+    );
   } catch (error) {
     console.log(`[webhook] ${event.event} not delivered:`, error instanceof Error ? error.message : error);
   }

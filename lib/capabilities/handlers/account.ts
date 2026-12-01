@@ -1,4 +1,5 @@
 import { json, type CapabilityContext, type Input } from "@/lib/capabilities/core";
+import { assertPublicUrl } from "@/lib/net/public-url";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
@@ -190,6 +191,10 @@ export async function PATCH(ctx: CapabilityContext, input: Input) {
 
   if (fields.outgoingWebhookUrl && !(await workspaceHas(workspaceId, "integrations"))) {
     return json(planRequiredBody("integrations"), { status: PLAN_REQUIRED_STATUS });
+  }
+  if (fields.outgoingWebhookUrl) {
+    const unsafe = await assertPublicUrl(fields.outgoingWebhookUrl).then(() => null, (e: Error) => e.message);
+    if (unsafe) return json({ success: false, error: unsafe }, { status: 400 });
   }
   const updated = await prisma.instagramAccount.update({
     where: { id },
