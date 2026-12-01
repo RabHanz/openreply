@@ -1,56 +1,81 @@
 "use client";
 
 /**
- * Dashboard Home Page
+ * Today
  *
- * Overview cards, 7-day chart, and recent activity feed.
+ * What happened this week in one sentence, what needs the owner, a 14-day
+ * chart of notes sent, and the latest comment-to-DM exchanges.
  */
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
-import StatCard from "@/components/stat-card";
-import StatusBadge from "@/components/status-badge";
 
-interface DashboardStats {
+interface Day {
+  date: string;
+  sent: number;
+  failed: number;
+  matched: number;
+}
+
+interface TodayStats {
   userName: string | null;
-  contactsCount: number;
-  totalAutomations: number;
   activeAutomations: number;
-  dmsSentToday: number;
-  dmsSentWeek: number;
-  dmsSentMonth: number;
-  dmsSkippedMonth: number;
+  totalAutomations: number;
   dmsFailedMonth: number;
-  totalDMs: number;
-  clicksThisMonth: number;
-  totalClicks: number;
-  ctrThisMonth: number;
-  instagramAccounts: AccountOption[];
-  selectedInstagramAccountId: string | null;
+  instagramAccounts: (AccountOption & {
+    tokenExpiresAt?: string | null;
+    webhookSubscribed?: boolean;
+  })[];
   topKeywords: { keyword: string; count: number }[];
-  dailyDMs: { date: string; count: number }[];
+  days: Day[];
+  week: {
+    matched: number;
+    sent: number;
+    failed: number;
+    clicks: number;
+    leads: number;
+  };
+  pendingApprovals: number;
   recentLogs: Array<{
     id: string;
     commenterName: string | null;
     commentText: string;
+    matchedKeyword: string | null;
     status: string;
     createdAt: string;
     automation: { name: string };
-    instagramAccount?: { username: string };
   }>;
 }
 
-export default function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+function ago(iso: string): string {
+  const minutes = Math.max(
+    0,
+    Math.round((Date.now() - new Date(iso).getTime()) / 60_000),
+  );
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h`;
+  return `${Math.round(minutes / 1440)}d`;
+}
+
+const outcome: Record<string, { label: string; tone: string }> = {
+  SENT: { label: "note sent", tone: "text-foreground" },
+  PENDING: { label: "sending", tone: "text-muted" },
+  FAILED: { label: "failed", tone: "text-accent" },
+};
+
+export default function TodayPage() {
+  const [stats, setStats] = useState<TodayStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedAccountId, setSelectedAccountId] = useState("all");
 
   useEffect(() => {
     const params = new URLSearchParams();
-    if (selectedAccountId !== "all") {
+    if (selectedAccountId !== "all")
       params.set("instagramAccountId", selectedAccountId);
-    }
-
     fetch(`/api/dashboard/stats${params.size ? `?${params}` : ""}`)
       .then((r) => r.json())
       .then((data) => {
@@ -60,142 +85,334 @@ export default function DashboardPage() {
       .finally(() => setLoading(false));
   }, [selectedAccountId]);
 
-  function handleAccountChange(accountId: string) {
-    setLoading(true);
-    setSelectedAccountId(accountId);
-  }
-
-  if (loading) {
+  if (loading || !stats) {
     return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-          {[...Array(6)].map((_, i) => (
-            <div key={i} className="panel rounded p-5 h-32">
-              <div className="w-10 h-10 rounded bg-surface-hover" />
-              <div className="mt-4 h-6 w-16 bg-surface-hover rounded" />
-              <div className="mt-2 h-4 w-24 bg-surface-hover/60 rounded" />
-            </div>
-          ))}
+      <div className="grid gap-10 lg:grid-cols-[1.6fr_1fr]" aria-busy="true">
+        <div className="space-y-4">
+          <div className="h-12 w-4/5 bg-surface-hover" />
+          <div className="h-12 w-3/5 bg-surface-hover" />
+          <div className="mt-8 h-48 bg-surface-hover/60" />
         </div>
+        <div className="h-64 bg-surface-hover/60" />
       </div>
     );
   }
 
-  const maxDM = Math.max(...(stats?.dailyDMs.map((d) => d.count) ?? [1]), 1);
-
-  const connectedCount = stats?.instagramAccounts.length ?? 0;
+  const needs = needsYou(stats);
 
   return (
-    <div className="space-y-8">
-      {/* Greeting header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-4xl leading-tight text-foreground sm:text-5xl">
-            Hello, {stats?.userName ?? "there"}!
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            {connectedCount} connected{" "}
-            {connectedCount === 1 ? "account" : "accounts"}
-            {" · "}
-            {stats?.contactsCount ?? 0}{" "}
-            {stats?.contactsCount === 1 ? "contact" : "contacts"}
-            {" · "}
-            <a href="/logs" className="text-accent hover:underline">
-              See activity
-            </a>
-          </p>
-        </div>
-        {stats && stats.instagramAccounts.length > 1 && (
-          <AccountSelect
-            accounts={stats.instagramAccounts}
-            value={selectedAccountId}
-            onChange={handleAccountChange}
-          />
-        )}
-      </div>
-
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-        <StatCard
-          label="Active Campaigns"
-          value={stats?.activeAutomations ?? 0}
-        />
-        <StatCard label="DMs Sent" value={stats?.dmsSentMonth ?? 0} />
-        <StatCard label="Skipped" value={stats?.dmsSkippedMonth ?? 0} />
-        <StatCard label="Failed" value={stats?.dmsFailedMonth ?? 0} />
-        <StatCard label="Clicks" value={stats?.clicksThisMonth ?? 0} />
-        <StatCard label="CTR" value={`${stats?.ctrThisMonth ?? 0}%`} />
-      </div>
-
-      {/* Chart + Recent Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-6 gap-4 sm:gap-6">
-        {/* 7-Day Chart */}
-        <div className="lg:col-span-3 panel rounded p-4 sm:p-6">
-          <h2 className="label-mono !text-foreground mb-6">DMs — Last 7 Days</h2>
-          <div className="flex items-end gap-1.5 h-40 sm:gap-2">
-            {stats?.dailyDMs.map((day) => (
-              <div key={day.date} className="min-w-0 flex-1 flex flex-col items-center gap-2">
-                <span className="text-xs text-muted font-medium">{day.count}</span>
-                <div
-                  className="w-full rounded-sm bg-accent min-h-[4px]"
-                  style={{ height: `${Math.max((day.count / maxDM) * 100, 4)}%` }}
-                />
-                {/* Seven labels share a phone's width, so they must not wrap. */}
-                <span className="w-full truncate text-center text-[10px] text-zinc-500">
-                  {day.date}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Top Keywords */}
-        <div className="lg:col-span-1 panel rounded p-4 sm:p-6">
-          <h2 className="label-mono !text-foreground mb-4">Top Keywords</h2>
-          <div className="space-y-3">
-            {stats?.topKeywords.length === 0 && (
-              <p className="text-sm text-muted py-8">No keyword matches yet</p>
+    <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[1.6fr_1fr]">
+      <section className="min-w-0 max-lg:contents">
+        <div className="max-lg:order-1">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="label-mono">
+              Last 7 days{stats.userName ? `, ${stats.userName}` : ""}
+            </p>
+            {stats.instagramAccounts.length > 1 && (
+              <AccountSelect
+                accounts={stats.instagramAccounts}
+                value={selectedAccountId}
+                onChange={(id) => {
+                  setLoading(true);
+                  setSelectedAccountId(id);
+                }}
+              />
             )}
-            {stats?.topKeywords.map((keyword) => (
-              <div key={keyword.keyword} className="flex items-center justify-between gap-3">
-                <span className="truncate text-sm font-medium text-foreground">
-                  {keyword.keyword}
-                </span>
-                <span className="text-xs text-muted">{keyword.count}</span>
-              </div>
-            ))}
           </div>
+          <Lede stats={stats} />
         </div>
 
-        {/* Recent Activity */}
-        <div className="lg:col-span-2 panel rounded p-4 sm:p-6">
-          <h2 className="label-mono !text-foreground mb-4">Recent Activity</h2>
-          <div className="space-y-3 max-h-60 overflow-y-auto">
-            {stats?.recentLogs.length === 0 && (
-              <p className="text-sm text-muted text-center py-8">No activity yet</p>
-            )}
-            {stats?.recentLogs.map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between gap-3 py-2 border-b border-border last:border-0"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-foreground truncate">
-                    @{log.commenterName ?? "unknown"}
-                  </p>
-                  <p className="text-xs text-muted truncate">
-                    {log.instagramAccount
-                      ? `@${log.instagramAccount.username} · `
-                      : ""}
-                    {log.commentText}
-                  </p>
-                </div>
-                <StatusBadge status={log.status} />
-              </div>
-            ))}
-          </div>
+        <div className="min-w-0 max-lg:order-3">
+          <Chart days={stats.days} />
+
+          <h2 className="label-mono mt-12 border-b border-foreground pb-2">
+            Latest comments
+          </h2>
+          {stats.recentLogs.length === 0 ? (
+            <p className="py-6 text-sm text-muted">
+              When someone comments one of your keywords, the comment and the
+              note it got show up here.
+            </p>
+          ) : (
+            <ol>
+              {stats.recentLogs.slice(0, 8).map((log) => {
+                const o = outcome[log.status] ?? {
+                  label: "skipped",
+                  tone: "text-muted",
+                };
+                return (
+                  <li
+                    key={log.id}
+                    className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-0.5 border-b border-border py-3 sm:grid-cols-[minmax(0,1.2fr)_1.25rem_minmax(0,1fr)_2.5rem]"
+                  >
+                    <p className="min-w-0 truncate">
+                      <span className="font-display text-lg">
+                        &ldquo;{log.commentText}&rdquo;
+                      </span>{" "}
+                      <span className="text-sm text-muted">
+                        @{log.commenterName ?? "someone"}
+                      </span>
+                    </p>
+                    <span
+                      aria-hidden="true"
+                      className="hidden text-accent sm:block"
+                    >
+                      →
+                    </span>
+                    <p
+                      className={`min-w-0 truncate text-sm ${o.tone} max-sm:order-3 max-sm:col-span-2`}
+                    >
+                      {log.automation.name}, {o.label}
+                    </p>
+                    <span className="label-mono text-right">
+                      {ago(log.createdAt)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          <Link
+            href="/logs"
+            className="mt-3 inline-block text-sm text-accent hover:underline"
+          >
+            Every comment and what it got
+          </Link>
         </div>
-      </div>
+      </section>
+
+      <aside className="min-w-0 max-lg:contents">
+        <div className="max-lg:order-2">
+          <h2 className="label-mono border-b border-foreground pb-2">
+            Needs you
+          </h2>
+          {needs.length === 0 ? (
+            <p className="py-4 text-sm text-muted">
+              Nothing right now.{" "}
+              {plural(stats.activeAutomations, "keyword is", "keywords are")}{" "}
+              listening.
+            </p>
+          ) : (
+            <ul>
+              {needs.map((n) => (
+                <li key={n.href + n.text} className="border-b border-border">
+                  <Link
+                    href={n.href}
+                    className="group flex items-baseline gap-4 py-4"
+                  >
+                    <span className="w-10 shrink-0 font-display text-4xl leading-none text-accent">
+                      {n.figure}
+                    </span>
+                    <span className="text-sm text-foreground">
+                      {n.text}{" "}
+                      <span className="whitespace-nowrap text-accent group-hover:underline">
+                        {n.action} →
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="max-lg:order-4">
+          <h2 className="label-mono mt-10 border-b border-foreground pb-2 max-lg:mt-0">
+            Keywords by notes sent
+          </h2>
+          {stats.topKeywords.length === 0 ? (
+            <p className="py-4 text-sm text-muted">
+              No keyword has matched a comment yet.
+            </p>
+          ) : (
+            <ol>
+              {stats.topKeywords.slice(0, 5).map((k) => {
+                const top = stats.topKeywords[0]?.count || 1;
+                return (
+                  <li key={k.keyword} className="border-b border-border py-3">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-mono text-sm tracking-wide">
+                        {k.keyword}
+                      </span>
+                      <span className="font-display text-xl">{k.count}</span>
+                    </div>
+                    <div className="mt-1.5 h-1 bg-surface-hover">
+                      <div
+                        className="h-1 bg-foreground"
+                        style={{ width: `${(k.count / top) * 100}%` }}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          <Link
+            href="/campaigns/new"
+            className="mt-6 inline-block rounded bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover"
+          >
+            New keyword
+          </Link>
+        </div>
+      </aside>
     </div>
   );
+}
+
+function Lede({ stats }: { stats: TodayStats }) {
+  const { matched, sent, clicks, leads } = stats.week;
+  if (matched === 0) {
+    return (
+      <p className="mt-3 font-display text-4xl leading-[1.05] sm:text-6xl">
+        No one has commented a keyword this week.{" "}
+        <span className="text-muted">
+          {stats.activeAutomations > 0
+            ? `${plural(stats.activeAutomations, "keyword is", "keywords are")} listening.`
+            : "Add a keyword to a post to start."}
+        </span>
+      </p>
+    );
+  }
+  return (
+    <p className="mt-3 font-display text-4xl leading-[1.05] sm:text-6xl">
+      {plural(matched, "person", "people")} commented a keyword.{" "}
+      <span className="text-accent">{sent} got their note.</span>{" "}
+      {plural(clicks, "link was opened", "links were opened")}
+      {leads > 0 ? `, ${plural(leads, "email", "emails")} came back.` : "."}
+    </p>
+  );
+}
+
+function Chart({ days }: { days: Day[] }) {
+  const peak = Math.max(1, ...days.map((d) => d.sent + d.failed));
+  const total = days.reduce((n, d) => n + d.sent, 0);
+  const label = (iso: string, opts: Intl.DateTimeFormatOptions) =>
+    new Date(iso).toLocaleDateString(undefined, opts);
+
+  return (
+    <figure className="mt-10 max-lg:mt-0">
+      <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="label-mono !text-foreground">
+          Notes sent, last 14 days
+        </span>
+        <span className="label-mono">
+          {total} sent · <span className="text-accent">■</span> failed
+        </span>
+      </figcaption>
+      <div className="relative mt-4 border-b-2 border-foreground">
+        <span className="label-mono absolute -top-1 left-0">{peak}</span>
+        <div
+          className="absolute inset-x-0 top-2 border-t border-dashed border-border"
+          aria-hidden="true"
+        />
+        <ol className="flex h-44 items-end gap-1 pl-8 sm:gap-2">
+          {days.map((d, i) => {
+            const today = i === days.length - 1;
+            const name = label(d.date, {
+              weekday: "long",
+              day: "numeric",
+              month: "short",
+            });
+            return (
+              <li
+                key={d.date}
+                className="flex h-full min-w-0 flex-1 flex-col justify-end"
+                aria-label={`${name}: ${d.sent} sent, ${d.failed} failed`}
+                title={`${name}: ${d.sent} sent, ${d.failed} failed`}
+              >
+                <span className="mb-1 text-center font-mono text-[10px] text-muted">
+                  {d.sent || ""}
+                </span>
+                {d.failed > 0 && (
+                  <span
+                    className="bg-accent"
+                    style={{ height: `${(d.failed / peak) * 140}px` }}
+                  />
+                )}
+                <span
+                  className={today ? "bg-foreground/60" : "bg-foreground"}
+                  style={{
+                    height: `${Math.max((d.sent / peak) * 140, d.sent ? 2 : 0)}px`,
+                  }}
+                />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <ol className="mt-1.5 flex gap-1 pl-8 sm:gap-2" aria-hidden="true">
+        {days.map((d, i) => (
+          <li
+            key={d.date}
+            className="min-w-0 flex-1 text-center font-mono text-[10px] text-muted"
+          >
+            {i === days.length - 1
+              ? "today"
+              : i % 2 === 1
+                ? ""
+                : label(d.date, { day: "numeric" })}
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
+
+interface Need {
+  figure: string;
+  text: string;
+  action: string;
+  href: string;
+}
+
+function needsYou(stats: TodayStats): Need[] {
+  const needs: Need[] = [];
+  if (stats.pendingApprovals > 0) {
+    needs.push({
+      figure: String(stats.pendingApprovals),
+      text: `${stats.pendingApprovals === 1 ? "reply waits" : "replies wait"} for your OK before going out.`,
+      action: "Review",
+      href: "/inbox?view=smart",
+    });
+  }
+  if (stats.week.failed > 0) {
+    needs.push({
+      figure: String(stats.week.failed),
+      text: `${stats.week.failed === 1 ? "note" : "notes"} failed to send this week.`,
+      action: "See which",
+      href: "/logs?status=FAILED",
+    });
+  }
+  for (const account of stats.instagramAccounts) {
+    if (account.webhookSubscribed === false) {
+      needs.push({
+        figure: "!",
+        text: `@${account.username} is not receiving comments yet.`,
+        action: "Check",
+        href: "/diagnostics",
+      });
+    }
+    if (account.tokenExpiresAt) {
+      const daysLeft = Math.ceil(
+        (new Date(account.tokenExpiresAt).getTime() - Date.now()) / 86_400_000,
+      );
+      if (daysLeft <= 14) {
+        needs.push({
+          figure: String(Math.max(daysLeft, 0)),
+          text: `${daysLeft === 1 ? "day" : "days"} until @${account.username} needs reconnecting.`,
+          action: "Reconnect",
+          href: "/settings",
+        });
+      }
+    }
+  }
+  if (stats.instagramAccounts.length > 0 && stats.activeAutomations === 0) {
+    needs.push({
+      figure: "0",
+      text: "keywords are listening, so comments get no reply.",
+      action: "Add one",
+      href: "/campaigns/new",
+    });
+  }
+  return needs;
 }

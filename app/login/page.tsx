@@ -1,7 +1,7 @@
 import { EMAIL_PROVIDER_ID, signIn } from "@/lib/auth";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { DemoNotice } from "@/components/demo-notice";
-import { SlipnoteMark } from "@/components/brand-mark";
+import { SlipnoteWordmark } from "@/components/brand-mark";
 
 export const metadata = {
   title: "Login - Slipnote",
@@ -37,24 +37,42 @@ export default async function LoginPage({
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6">
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      {/* The product in one exchange: a comment in public, a note in private. */}
+      <section className="flex flex-col justify-between gap-8 bg-foreground px-6 py-8 text-background sm:px-12 lg:py-12">
+        <span className="[&_svg_path:first-child]:fill-background">
+          <SlipnoteWordmark size="text-3xl" />
+        </span>
+        <div className="max-w-xl">
+          <p className="font-display text-4xl leading-[1.05] sm:text-6xl">
+            Someone comments <span className="italic text-accent">FRIDGE</span>.
+            A note slips into their DMs.
+          </p>
+          <div className="mt-8 hidden max-w-sm space-y-3 sm:block" aria-hidden="true">
+            <p className="-rotate-1 border border-background/25 px-4 py-3 text-sm text-background/80">
+              <span className="font-medium text-background">sam.builds</span> FRIDGE please!
+            </p>
+            <p className="ml-10 rotate-[0.8deg] bg-background px-4 py-3 text-sm text-foreground shadow-[3px_3px_0_var(--color-accent)]">
+              Here is the printable fridge sheet. Stick it up tonight.
+            </p>
+          </div>
+        </div>
+        <p className="label-mono !text-background/60">Comment in, DM out</p>
+      </section>
+
+      <section className="flex items-center px-6 py-10 sm:px-12">
       <div className="w-full max-w-md">
         <div className="mb-8">
-          <SlipnoteMark className="h-10 w-10" />
-          <p className="label-mono mt-6">Comment in, DM out</p>
-          <h1 className="mt-2 text-5xl italic leading-none text-foreground">
-            Slipnote
-          </h1>
+          <h1 className="text-5xl leading-none text-foreground">Sign in</h1>
           <p className="text-muted text-sm leading-relaxed mt-3 max-w-sm">
             {selectedTemplate
               ? `Sign in to use the ${selectedTemplate.title} template.`
               : "Enter your email and we will send you a sign-in link. No password."}
           </p>
         </div>
-
         <DemoNotice variant="panel" />
 
-        <div className="panel rounded-sm p-8">
+        <div>
           {selectedTemplate && !checkEmail && (
             <div className="mb-5 border border-accent/20 bg-accent/10 p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-accent">
@@ -117,6 +135,7 @@ export default async function LoginPage({
           )}
         </div>
       </div>
+      </section>
     </div>
   );
 }

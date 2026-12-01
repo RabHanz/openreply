@@ -2,13 +2,15 @@
 
 export function Section({
   title,
+  id,
   children,
 }: {
   title: string;
+  id?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-3">
+    <div id={id} className="scroll-mt-6 space-y-3">
       <h2 className="label-mono !text-foreground">{title}</h2>
       {children}
     </div>

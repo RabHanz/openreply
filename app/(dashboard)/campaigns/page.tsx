@@ -309,7 +309,7 @@ export default function CampaignsPage() {
             {filtered.length !== automations.length
               ? ` of ${automations.length}`
               : ""}{" "}
-            campaign{automations.length !== 1 ? "s" : ""}
+            keyword{automations.length !== 1 ? "s" : ""} on your posts
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -325,7 +325,7 @@ export default function CampaignsPage() {
               type="button"
               onClick={() => {
                 const live = automations.filter((a) => a.isActive);
-                if (!window.confirm(`Pause all ${live.length} live campaigns?`)) return;
+                if (!window.confirm(`Pause all ${live.length} listening keywords?`)) return;
                 live.forEach((a) => void toggleActive(a.id, true));
               }}
               className="flex-1 rounded border border-border px-4 py-2 text-center text-sm font-medium text-muted hover:text-foreground sm:flex-none"
@@ -343,7 +343,7 @@ export default function CampaignsPage() {
             href="/campaigns/new"
             className="flex-1 rounded bg-accent px-4 py-2 text-center text-sm font-medium text-white hover:bg-accent-hover sm:flex-none"
           >
-            New Campaign
+            New keyword
           </Link>
         </div>
       </div>
@@ -354,7 +354,7 @@ export default function CampaignsPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search campaigns by name, keyword, or message…"
+            placeholder="Search by keyword, name or message…"
             className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
           />
           <div className="inline-flex shrink-0 rounded-lg bg-surface p-1">
@@ -379,9 +379,9 @@ export default function CampaignsPage() {
       {/* Empty state */}
       {automations.length === 0 && (
         <div className="panel rounded p-8 text-center sm:p-12">
-          <h3 className="text-lg font-semibold mb-2">No campaigns yet</h3>
+          <h3 className="text-lg font-semibold mb-2">No keywords yet</h3>
           <p className="text-sm text-muted mb-6 max-w-sm mx-auto">
-            Create your first comment-to-DM campaign to turn a post or reel into a measurable conversation flow.
+            Pick a post, choose a word people comment, and write the note they get in their DMs.
           </p>
           <Link
             href="/campaigns/new"
@@ -400,14 +400,14 @@ export default function CampaignsPage() {
       )}
 
       {/* Campaign cards */}
-      <div className="space-y-3">
+      <div className="border-t-2 border-foreground">
         {filtered.map((auto) => {
           const videoUrl = auto.postId ? videos[auto.postId] : undefined;
           return (
           <div
             key={auto.id}
             onClick={() => router.push(`/campaigns/${auto.id}`)}
-            className="panel rounded p-4 hover:border-border-hover transition-all cursor-pointer"
+            className="cursor-pointer border-b border-border px-2 py-5 transition-colors hover:bg-surface/70 sm:px-3"
           >
             {/* Wraps rather than compressing: on a phone the action buttons drop
                 to their own line instead of squeezing the campaign summary. */}
@@ -454,8 +454,12 @@ export default function CampaignsPage() {
                 )
               )}
               <div className="min-w-[12rem] flex-1">
+                {/* The keyword is the headline of each row. */}
+                <p className="mb-1 font-display text-3xl leading-tight text-foreground">
+                  {auto.matchAnyWord ? "Any comment" : auto.keywords.join(" · ")}
+                </p>
                 <div className="flex flex-wrap items-center gap-2 mb-2">
-                  <h3 className="text-sm font-semibold truncate">{auto.name}</h3>
+                  <h3 className="text-sm text-muted truncate">{auto.name}</h3>
                   <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted">
                     @{auto.instagramAccount.username}
                   </span>
@@ -483,18 +487,6 @@ export default function CampaignsPage() {
                       2 links
                     </span>
                   )}
-                </div>
-
-                {/* Keywords */}
-                <div className="flex flex-wrap gap-1.5 mb-2">
-                  {auto.keywords.map((kw) => (
-                    <span
-                      key={kw}
-                      className="px-2 py-0.5 rounded-md bg-accent/10 text-accent text-xs font-medium border border-accent/10"
-                    >
-                      {kw}
-                    </span>
-                  ))}
                 </div>
 
                 {/* DM preview */}
