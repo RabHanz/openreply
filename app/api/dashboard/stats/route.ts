@@ -23,6 +23,11 @@ export async function GET(request: NextRequest) {
   const weekStart = new Date(todayStart);
   weekStart.setDate(weekStart.getDate() - 7);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const fortnightStart = new Date(todayStart);
+  fortnightStart.setDate(fortnightStart.getDate() - 13);
+  // Today and the six days before it: the "this week" the home page reports.
+  const sevenDayStart = new Date(todayStart);
+  sevenDayStart.setDate(sevenDayStart.getDate() - 6);
   const requestedInstagramAccountId =
     request.nextUrl.searchParams.get("instagramAccountId");
   const selectedAccountId =
@@ -50,6 +55,10 @@ export async function GET(request: NextRequest) {
     recentLogs,
     user,
     contactRows,
+    recentRows,
+    pendingApprovals,
+    leadsWeek,
+    clicksWeek,
   ] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: workspaceId },
@@ -147,29 +156,41 @@ export async function GET(request: NextRequest) {
       distinct: ["commenterId"],
       select: { commenterId: true },
     }),
+    // Every matched comment of the last 14 days, bucketed per day below.
+    prisma.dmLog.findMany({
+      where: { workspaceId, createdAt: { gte: fortnightStart }, ...accountFilter },
+      select: { createdAt: true, status: true },
+    }),
+    prisma.smartReply.count({
+      where: { workspaceId, status: "PENDING_APPROVAL", ...accountFilter },
+    }),
+    prisma.lead.count({
+      where: { workspaceId, createdAt: { gte: sevenDayStart }, ...accountFilter },
+    }),
+    prisma.linkClick.count({
+      where: { workspaceId, createdAt: { gte: sevenDayStart }, ...accountFilter },
+    }),
   ]);
 
-  const dailyDMs: { date: string; count: number }[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const dayStart = new Date(todayStart);
-    dayStart.setDate(dayStart.getDate() - i);
-    const dayEnd = new Date(dayStart);
-    dayEnd.setDate(dayEnd.getDate() + 1);
-
-    const count = await prisma.dmLog.count({
-      where: {
-        workspaceId,
-        status: "SENT",
-        createdAt: { gte: dayStart, lt: dayEnd },
-        ...accountFilter,
-      },
-    });
-
-    dailyDMs.push({
-      date: dayStart.toLocaleDateString("en-US", { weekday: "short" }),
-      count,
-    });
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const day = new Date(fortnightStart);
+    day.setDate(day.getDate() + i);
+    return { date: day.toISOString(), sent: 0, failed: 0, matched: 0 };
+  });
+  for (const row of recentRows) {
+    const index = Math.floor(
+      (row.createdAt.getTime() - fortnightStart.getTime()) / 86_400_000
+    );
+    const day = days[Math.min(Math.max(index, 0), 13)];
+    day.matched += 1;
+    if (row.status === "SENT") day.sent += 1;
+    if (row.status === "FAILED") day.failed += 1;
   }
+  const lastWeek = days.slice(7);
+  const dailyDMs = lastWeek.map((d) => ({
+    date: new Date(d.date).toLocaleDateString("en-US", { weekday: "short" }),
+    count: d.sent,
+  }));
 
   const monthlyStatusSummary = summarizeDmStatuses(
     dmStatusCountsThisMonth.map((row) => ({
@@ -212,6 +233,15 @@ export async function GET(request: NextRequest) {
       topKeywords,
       dailyDMs,
       recentLogs,
+      days,
+      week: {
+        matched: lastWeek.reduce((n, d) => n + d.matched, 0),
+        sent: lastWeek.reduce((n, d) => n + d.sent, 0),
+        failed: lastWeek.reduce((n, d) => n + d.failed, 0),
+        clicks: clicksWeek,
+        leads: leadsWeek,
+      },
+      pendingApprovals,
     },
   });
 }

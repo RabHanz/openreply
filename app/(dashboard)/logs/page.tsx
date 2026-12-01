@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import StatusBadge from "@/components/status-badge";
 
@@ -43,7 +44,11 @@ export default function LogsPage() {
   const [logs, setLogs] = useState<DmLog[]>([]);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("ALL");
+  // Today links here with ?status=FAILED; the filter buttons own it after.
+  const initialStatus = useSearchParams().get("status");
+  const [statusFilter, setStatusFilter] = useState(
+    initialStatus && STATUS_FILTERS.includes(initialStatus) ? initialStatus : "ALL"
+  );
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("all");
   const [page, setPage] = useState(1);

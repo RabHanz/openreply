@@ -70,6 +70,25 @@ interface CampaignBuilderProps {
   campaignId?: string;
 }
 
+function Blank({
+  href,
+  empty = false,
+  children,
+}: {
+  href: string;
+  empty?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      className={`border-b-2 border-accent px-1 italic hover:bg-accent/10 ${empty ? "text-muted" : "text-accent"}`}
+    >
+      {children}
+    </a>
+  );
+}
+
 function Radio({
   checked,
   onSelect,
@@ -83,18 +102,19 @@ function Radio({
     <button
       type="button"
       onClick={onSelect}
-      className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${
-        checked ? "border-accent bg-accent/5" : "border-border hover:border-border-hover"
+      aria-pressed={checked}
+      className={`flex w-full items-center gap-3 border-b border-dashed border-border-hover py-2.5 text-left text-base transition-colors ${
+        checked ? "font-medium" : "text-muted hover:text-foreground"
       }`}
     >
       <span
         className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
-          checked ? "border-accent" : "border-zinc-500"
+          checked ? "border-accent" : "border-border-hover"
         }`}
       >
         {checked && <span className="h-2 w-2 rounded-full bg-accent" />}
       </span>
-      <span className="flex-1 text-foreground">{children}</span>
+      <span className={`flex-1 ${checked ? "text-foreground" : ""}`}>{children}</span>
     </button>
   );
 }
@@ -154,6 +174,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
   const [followUpDelayMinutes, setFollowUpDelayMinutes] = useState(0);
 
   const [previewTab, setPreviewTab] = useState<PreviewTab>("dm");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // CSV import queue. When present, each save advances to the next row instead
   // of returning to the campaigns list.
@@ -560,27 +581,54 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         </div>
       )}
 
-      {/* Top bar */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div className="flex min-w-0 items-center gap-3">
-          {mode === "edit" ? (
-            <>
-              <span className="truncate text-sm font-semibold text-foreground">
-                {name || "Untitled campaign"}
-              </span>
-              <span
-                className={`rounded px-2 py-0.5 text-xs font-semibold ${
-                  isActive ? "bg-success/15 text-success" : "bg-zinc-500/15 text-muted"
-                }`}
-              >
-                {isActive ? "LIVE" : "PAUSED"}
-              </span>
-            </>
-          ) : (
-            <span className="text-sm text-muted">New campaign</span>
-          )}
+      {/* The campaign read as one sentence; each blank jumps to its field. */}
+      <div className="flex flex-col gap-5 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            {mode === "edit" ? (
+              <>
+                <span className="label-mono !text-foreground truncate">{name || "Untitled keyword"}</span>
+                <span className={`label-mono ${isActive ? "!text-success" : ""}`}>
+                  {isActive ? "● Listening" : "○ Paused"}
+                </span>
+              </>
+            ) : (
+              <span className="label-mono">Reads as</span>
+            )}
+          </div>
+          <p className="mt-2 max-w-4xl font-display text-3xl leading-[1.15] sm:text-[2.6rem]">
+            When someone comments{" "}
+            <Blank href="#words" empty={matchMode === "specific" && keywords.length === 0}>
+              {matchMode === "any" ? "anything" : keywords.length ? keywords.join(" or ") : "a keyword"}
+            </Blank>{" "}
+            on{" "}
+            <Blank href="#when" empty={triggerScope === "specific" && !postId}>
+              {triggerScope === "any"
+                ? "any post"
+                : triggerScope === "next"
+                  ? "my next post"
+                  : postId
+                    ? postCaption
+                      ? `“${postCaption.slice(0, 28).trim()}${postCaption.length > 28 ? "…" : ""}”`
+                      : "this post"
+                    : "a post"}
+            </Blank>
+            {publicReplyEnabled && publicReplyMessages.some((m) => m.trim()) && (
+              <>
+                , reply{" "}
+                <Blank href="#words">“{publicReplyMessages.find((m) => m.trim())}”</Blank>
+              </>
+            )}{" "}
+            and send{" "}
+            <Blank href="#note" empty={!dmMessage.trim()}>
+              {dmMessage.trim()
+                ? `“${dmMessage.trim().slice(0, 26).trim()}${dmMessage.trim().length > 26 ? "…" : ""}”`
+                : "a note"}
+            </Blank>
+            .
+          </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {importQueue && (
             <button
               type="button"
@@ -599,7 +647,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                 disabled={saving}
                 className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted hover:text-foreground disabled:opacity-50"
               >
-                Stop
+                Pause
               </button>
             ) : (
               <button
@@ -608,23 +656,23 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
                 disabled={saving}
                 className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted hover:text-foreground disabled:opacity-50"
               >
-                Go Live
+                Start listening
               </button>
             ))}
           <button
             type="button"
             onClick={() => handleSubmit(mode === "new" ? true : isActive)}
             disabled={saving}
-            className="rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+            className="max-lg:hidden rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            {saving ? "Saving…" : mode === "new" ? "Go Live" : "Save changes"}
+            {saving ? "Saving…" : mode === "new" ? "Start listening" : "Save changes"}
           </button>
         </div>
       </div>
 
       {/* min-w-0 on the cells: a grid item defaults to min-width:auto, so a
           long string widens the whole page instead of wrapping. */}
-      <div className="grid gap-6 lg:grid-cols-[300px_1fr] lg:gap-8">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-12">
       {/* Left: controls */}
       <div className="space-y-8 min-w-0">
         {error && (
@@ -653,23 +701,23 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
               onClick={() => void draftFromDescription()}
               className="rounded border border-border px-3 py-1.5 text-sm text-foreground hover:bg-surface disabled:opacity-50"
             >
-              {drafting ? "Drafting…" : "Draft the campaign"}
+              {drafting ? "Drafting…" : "Draft it"}
             </button>
             <p className="text-xs text-muted">
-              It fills in the fields below. Check them and pick the post; nothing goes live until you tap Go Live.
+              It fills in the fields below. Check them and pick the post; nothing goes live until you tap Start listening.
             </p>
           </div>
         )}
 
         <div className="space-y-3">
           <label className="text-sm font-semibold text-foreground">
-            Campaign name{" "}
-            <span className="font-normal text-muted">(optional)</span>
+            Name{" "}
+            <span className="font-normal text-muted">(optional, only you see it)</span>
           </label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. YC referral"
+            placeholder="e.g. Fridge sheet"
             className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
             maxLength={100}
           />
@@ -691,7 +739,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           )}
         </div>
 
-        <Section title="When someone comments on">
+        <Section id="when" title="When someone comments on">
           <Radio
             checked={triggerScope === "specific"}
             onSelect={() => setTriggerScope("specific")}
@@ -722,7 +770,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           </Radio>
         </Section>
 
-        <Section title="And this comment has">
+        <Section id="words" title="With the words">
           <Radio
             checked={matchMode === "specific"}
             onSelect={() => setMatchMode("specific")}
@@ -822,7 +870,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           )}
         </Section>
 
-        <Section title="They will get">
+        <Section id="note" title="Send them">
           <div className="rounded-lg border border-border p-3">
             <div className="flex items-center justify-between">
               <span className="text-sm text-foreground">an opening DM</span>
@@ -898,7 +946,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           </div>
         </Section>
 
-        <Section title="And then, they will get">
+        <Section title="And then">
           <div className="rounded-lg border border-border p-3 space-y-2">
             <span className="text-sm text-foreground">a DM with a link</span>
             <textarea
@@ -1048,10 +1096,18 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
         />
       </div>
 
-      {/* Right: preview */}
-      <div>
-        <p className="mb-4 text-sm text-muted">Preview</p>
-        <div className="flex min-w-0 justify-center lg:sticky lg:top-6 lg:block">
+      {/* Right: preview. On phones it comes first, folded, so the form stays in reach. */}
+      <div className="min-w-0 max-lg:order-first">
+        <button
+          type="button"
+          onClick={() => setPreviewOpen((v) => !v)}
+          aria-expanded={previewOpen}
+          className="flex w-full items-center justify-between border border-foreground px-4 py-3 text-sm lg:hidden"
+        >
+          <span>What they see</span>
+          <span aria-hidden="true">{previewOpen ? "−" : "+"}</span>
+        </button>
+        <div className={`lg:sticky lg:top-6 ${previewOpen ? "max-lg:mt-3" : "max-lg:hidden"}`}>
           <CampaignPreview
             tab={previewTab}
             onTabChange={setPreviewTab}
@@ -1083,6 +1139,21 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
           />
         </div>
       </div>
+      </div>
+
+      {/* Phones: the main action stays at the thumb, above the tab bar. */}
+      <div
+        className="sticky z-30 -mx-4 border-t-2 border-foreground bg-background px-4 py-3 lg:hidden"
+        style={{ bottom: "calc(3.5rem + env(safe-area-inset-bottom))" }}
+      >
+        <button
+          type="button"
+          onClick={() => handleSubmit(mode === "new" ? true : isActive)}
+          disabled={saving}
+          className="w-full rounded bg-accent py-3 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {saving ? "Saving…" : mode === "new" ? "Start listening" : "Save changes"}
+        </button>
       </div>
     </div>
   );

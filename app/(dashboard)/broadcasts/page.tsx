@@ -98,116 +98,120 @@ export default function BroadcastsPage() {
   }
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">Broadcasts</h1>
-          <p className="text-xs text-muted">
-            One message to everyone who wrote to you in the last 24 hours. Instagram
-            doesn&apos;t allow automated messages to anyone else.
-          </p>
+    <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <section className="min-w-0">
+        <p className="font-display text-3xl leading-tight sm:text-4xl">
+          One note to everyone who wrote to you in the last 24 hours.
+        </p>
+        <p className="mt-2 text-sm text-muted">
+          Instagram only allows messages inside that window, so nobody else gets it.
+        </p>
+
+        <div className="mt-6 border border-foreground bg-surface p-4 shadow-[4px_4px_0_var(--color-foreground)] sm:p-6">
+          <label className="label-mono flex flex-wrap items-center gap-2">
+            To
+            <select
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              className="min-w-0 flex-1 border-0 border-b border-dashed border-border-hover bg-transparent py-1 font-sans text-sm normal-case tracking-normal text-foreground focus:outline-none"
+              aria-label="Who gets it"
+            >
+              <option value="">Everyone in the window ({data?.reachable ?? 0})</option>
+              {data?.tags.map((t) => (
+                <option key={t.tag} value={t.tag}>
+                  Tagged {t.tag} ({t.reachable})
+                </option>
+              ))}
+            </select>
+          </label>
+          <textarea
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            placeholder="The new sheet is out. Want it?"
+            rows={5}
+            maxLength={1000}
+            className="mt-4 w-full resize-none bg-transparent font-display text-2xl leading-[2rem] text-foreground placeholder:text-muted/60 focus:outline-none [background-image:linear-gradient(to_bottom,transparent_calc(2rem-1px),var(--color-border)_calc(2rem-1px))] [background-size:100%_2rem]"
+            aria-label="Message"
+          />
+          <div className="mt-3">
+            <AttachmentPicker value={attachments} onChange={setAttachments} />
+          </div>
+          <div className="mt-5 flex flex-wrap items-end justify-between gap-4 border-t border-border pt-4">
+            <label className="label-mono block">
+              Send later (optional)
+              <input
+                type="datetime-local"
+                value={when}
+                onChange={(e) => setWhen(e.target.value)}
+                className={`${input} mt-1 font-sans normal-case tracking-normal`}
+                aria-label="Send at"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void send()}
+              disabled={busy || !message.trim() || (reach === 0 && !when)}
+              className="rounded bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+            >
+              {busy ? "Sending…" : when ? "Schedule" : `Send to ${reach}`}
+            </button>
+          </div>
+          {when && (
+            <p className="mt-2 text-xs text-muted">
+              At that time it goes only to people who wrote to you in the 24 hours before it, not to
+              the {reach} in the window now.
+            </p>
+          )}
+          {note && <p className="mt-2 text-sm text-foreground">{note}</p>}
         </div>
-        <div className="flex items-end gap-3">
+      </section>
+
+      <aside className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="label-mono">Who it reaches</p>
           {accounts.length > 1 && (
             <AccountSelect accounts={accounts} value={accountId} onChange={setAccountId} includeAll={false} />
           )}
-          <a
-            href={`/api/contacts/export${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`}
-            className="rounded border border-border px-4 py-2 text-sm text-foreground hover:bg-surface"
-          >
-            Contacts CSV
-          </a>
         </div>
-      </div>
-
-      <section className="panel space-y-3 rounded p-4 sm:p-6">
-        <label className="block text-xs text-muted">
-          Who
-          <select
-            value={tag}
-            onChange={(e) => setTag(e.target.value)}
-            className={`${input} mt-1`}
-            aria-label="Who gets it"
-          >
-            <option value="">Everyone in the window ({data?.reachable ?? 0})</option>
-            {data?.tags.map((t) => (
-              <option key={t.tag} value={t.tag}>
-                Tagged {t.tag} ({t.reachable})
-              </option>
-            ))}
-          </select>
-        </label>
-        <textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          placeholder="The new sheet is out. Want it?"
-          rows={4}
-          maxLength={1000}
-          className={`${input} resize-none`}
-          aria-label="Message"
-        />
-        <AttachmentPicker value={attachments} onChange={setAttachments} />
-        <label className="block text-xs text-muted">
-          Send later (optional)
-          <input
-            type="datetime-local"
-            value={when}
-            onChange={(e) => setWhen(e.target.value)}
-            className={`${input} mt-1`}
-            aria-label="Send at"
-          />
-          {when && (
-            <span className="mt-1 block">
-              At that time it goes only to people who wrote to you in the 24 hours before it, not to
-              the {reach} in the window now.
-            </span>
-          )}
-        </label>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={busy || !message.trim() || (reach === 0 && !when)}
-            className="rounded bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
-          >
-            {busy ? "Sending…" : when ? "Schedule" : `Send to ${reach}`}
-          </button>
-          {note && <span className="text-xs text-muted">{note}</span>}
-        </div>
-        <p className="text-xs text-muted">
-          {data ? `${data.total} people have written to this account. ` : ""}People you paused in the
-          inbox are left out.
+        <p className="mt-2 border-b border-foreground pb-4">
+          <span className="font-display text-7xl leading-none text-accent">{reach}</span>{" "}
+          <span className="text-sm text-muted">
+            {reach === 1 ? "person" : "people"} can get it now
+            {data ? `, of ${data.total} who have ever written` : ""}. People you paused in the inbox are left out.
+          </span>
         </p>
-      </section>
+        <a
+          href={`/api/contacts/export${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`}
+          className="mt-3 inline-block text-sm text-accent hover:underline"
+        >
+          Download contacts as CSV
+        </a>
 
-      {data && data.broadcasts.length > 0 && (
-        <div className="overflow-x-auto rounded border border-border">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border text-xs text-muted">
-              <tr>
-                <th className="px-3 py-2 font-medium">When</th>
-                <th className="px-3 py-2 font-medium">Message</th>
-                <th className="px-3 py-2 font-medium">Sent</th>
-                <th className="px-3 py-2 font-medium">Not reachable</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.broadcasts.map((b) => (
-                <tr key={b.id} className="border-b border-border last:border-0">
-                  <td className="whitespace-nowrap px-3 py-2 text-muted">
+        <h2 className="label-mono mt-10 border-b border-foreground pb-2">Sent before</h2>
+        {!data || data.broadcasts.length === 0 ? (
+          <p className="py-4 text-sm text-muted">Nothing sent yet.</p>
+        ) : (
+          <ol>
+            {data.broadcasts.map((b) => (
+              <li key={b.id} className="border-b border-border py-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="label-mono">
                     {b.status === "scheduled" && b.scheduledAt
-                      ? `Scheduled ${new Date(b.scheduledAt).toLocaleString()}`
-                      : new Date(b.createdAt).toLocaleString()}
-                  </td>
-                  <td className="max-w-xs truncate px-3 py-2">{b.message}</td>
-                  <td className="px-3 py-2">{b.sentCount}{b.failedCount ? ` (${b.failedCount} failed)` : ""}</td>
-                  <td className="px-3 py-2 text-muted">{b.skippedCount}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                      ? `Goes ${new Date(b.scheduledAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+                      : new Date(b.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                  </span>
+                  <span className="shrink-0 text-sm">
+                    <span className="font-display text-xl">{b.sentCount}</span> sent
+                    {b.failedCount ? <span className="text-accent">, {b.failedCount} failed</span> : ""}
+                    {b.skippedCount ? <span className="text-muted">, {b.skippedCount} out of reach</span> : ""}
+                  </span>
+                </div>
+                <p className="mt-1 line-clamp-2 font-display text-lg leading-snug">&ldquo;{b.message}&rdquo;</p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </aside>
     </div>
   );
 }

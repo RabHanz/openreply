@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import SmartRepliesPanel from "@/components/smart-replies-panel";
 import { readCache, writeCache } from "@/lib/client-cache";
@@ -42,6 +43,19 @@ function formatTime(iso: string | null): string {
     : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** "Today", "Yesterday" or a date: the inbox list is grouped by day. */
+function dayLabel(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+}
+
 export default function InboxPage() {
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   // Seed from the last-used account so a revisit can paint the cached
@@ -51,7 +65,9 @@ export default function InboxPage() {
     return window.sessionStorage.getItem("inbox:selectedAccount") ?? "";
   });
 
-  const [view, setView] = useState<"messages" | "smart">("messages");
+  // Today links here with ?view=smart for replies waiting on approval.
+  const initialView = useSearchParams().get("view") === "smart" ? "smart" : "messages";
+  const [view, setView] = useState<"messages" | "smart">(initialView);
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [convLoading, setConvLoading] = useState(true);
   const [convError, setConvError] = useState<string | null>(null);
@@ -346,12 +362,11 @@ export default function InboxPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex items-center gap-4">
-          <h1 className="text-lg font-semibold text-foreground">Inbox</h1>
-          <div className="flex rounded-lg border border-border p-0.5 text-sm" role="tablist">
+          <div className="flex gap-5 text-sm" role="tablist">
             {(
               [
                 ["messages", "Messages"],
-                ["smart", "Smart replies"],
+                ["smart", "Replies for your OK"],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -360,8 +375,8 @@ export default function InboxPage() {
                 role="tab"
                 aria-selected={view === key}
                 onClick={() => setView(key)}
-                className={`rounded-md px-3 py-1 ${
-                  view === key ? "bg-accent text-white" : "text-muted hover:text-foreground"
+                className={`border-b-2 pb-1 font-display text-xl ${
+                  view === key ? "border-accent text-foreground" : "border-transparent text-muted hover:text-foreground"
                 }`}
               >
                 {label}
@@ -382,17 +397,17 @@ export default function InboxPage() {
       {view === "smart" ? (
         <SmartRepliesPanel accountId={selectedAccountId} />
       ) : (
-      <div className="grid h-[calc(100dvh-11rem)] grid-cols-1 overflow-hidden rounded border border-border sm:grid-cols-[300px_1fr]">
+      <div className="grid h-[calc(100dvh-15rem)] grid-cols-1 overflow-hidden sm:grid-cols-[320px_1fr] sm:gap-8 lg:h-[calc(100dvh-14rem)]">
         {/* Conversation list. On mobile it takes the full pane and is hidden
             once a thread is open (ManyChat-style); on sm+ it is always shown. */}
         <div
-          className={`min-h-0 flex-col border-b border-border sm:flex sm:border-b-0 sm:border-r ${
+          className={`min-h-0 flex-col sm:flex ${
             active ? "hidden" : "flex"
           }`}
         >
-          <div className="shrink-0 border-b border-border px-4 py-3 text-sm font-semibold text-foreground">
-            Conversations
-          </div>
+          <p className="label-mono shrink-0 border-b border-foreground pb-2">
+            Who wrote, latest first
+          </p>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {convLoading ? (
               <p className="px-4 py-6 text-sm text-muted">Loading…</p>
@@ -401,32 +416,38 @@ export default function InboxPage() {
             ) : conversations.length === 0 ? (
               <p className="px-4 py-6 text-sm text-muted">No conversations yet.</p>
             ) : (
-              conversations.map((c) => {
+              conversations.map((c, i) => {
                 const isActive = c.id === activeId;
+                const day = dayLabel(c.updatedTime);
+                const newDay = i === 0 || day !== dayLabel(conversations[i - 1].updatedTime);
                 return (
+                  <div key={c.id}>
+                  {newDay && day && (
+                    <p className="label-mono pb-1 pt-4">{day}</p>
+                  )}
                   <button
-                    key={c.id}
                     type="button"
                     onClick={() => openConversation(c.id)}
-                    className={`block w-full border-b border-border px-4 py-3 text-left ${
-                      isActive ? "bg-surface-hover" : "hover:bg-surface-hover"
+                    className={`block w-full border-b border-border px-3 py-3 text-left ${
+                      isActive ? "bg-foreground text-background" : "hover:bg-surface-hover"
                     }`}
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
+                      <span className="truncate font-display text-xl leading-tight">
                         @{c.contact.username ?? "unknown"}
                       </span>
-                      <span className="shrink-0 text-[11px] text-zinc-500">
+                      <span className="shrink-0 font-mono text-[11px] opacity-60">
                         {formatTime(c.updatedTime)}
                       </span>
                     </div>
                     {c.lastMessage && (
-                      <p className="mt-0.5 truncate text-xs text-muted">
+                      <p className="mt-0.5 truncate text-sm opacity-70">
                         {c.lastMessage.fromMe ? "You: " : ""}
                         {c.lastMessage.text || "(no text)"}
                       </p>
                     )}
                   </button>
+                  </div>
                 );
               })
             )}
@@ -436,15 +457,15 @@ export default function InboxPage() {
         {/* Thread. On mobile it is only shown once a conversation is open and
             fills the pane; on sm+ it always sits beside the list. */}
         <div
-          className={`min-h-0 flex-col ${active ? "flex" : "hidden sm:flex"}`}
+          className={`min-h-0 flex-col border-foreground sm:border-l-2 sm:pl-8 ${active ? "flex" : "hidden sm:flex"}`}
         >
           {!active ? (
-            <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted">
-              Select a conversation to read and reply.
+            <div className="flex flex-1 items-center justify-center p-6 text-center font-display text-3xl text-muted">
+              Pick someone on the left to read and reply.
             </div>
           ) : (
             <>
-              <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3 text-sm font-semibold text-foreground">
+              <div className="flex shrink-0 items-center gap-2 border-b border-foreground pb-2 text-foreground">
                 <button
                   type="button"
                   onClick={() => setActiveId(null)}
@@ -453,7 +474,7 @@ export default function InboxPage() {
                 >
                   Back
                 </button>
-                <span className="truncate">
+                <span className="truncate font-display text-2xl">
                   @{active.contact.username ?? "unknown"}
                 </span>
                 {members.length > 1 && (
@@ -491,7 +512,7 @@ export default function InboxPage() {
                 </button>
               </div>
 
-              <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+              <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto py-5">
                 {threadLoading && messages.length === 0 ? (
                   <p className="text-sm text-muted">Loading…</p>
                 ) : messages.length === 0 ? (
@@ -503,16 +524,16 @@ export default function InboxPage() {
                       className={`flex ${m.fromMe ? "justify-end" : "justify-start"}`}
                     >
                       <div
-                        className={`max-w-[75%] rounded-lg px-3 py-2 text-sm ${
+                        className={`max-w-[75%] px-4 py-2.5 text-sm ${
                           m.fromMe
-                            ? "bg-accent text-white"
-                            : "bg-surface text-foreground border border-border"
+                            ? "rounded-sm bg-foreground text-background shadow-[2px_2px_0_var(--color-accent)]"
+                            : "border border-border bg-surface text-foreground"
                         }`}
                       >
                         <p className="whitespace-pre-wrap break-words">{m.text}</p>
                         <p
                           className={`mt-1 text-[10px] ${
-                            m.fromMe ? "text-white/70" : "text-zinc-500"
+                            m.fromMe ? "text-background/60" : "text-muted"
                           }`}
                         >
                           {formatTime(m.createdTime)}
@@ -523,7 +544,7 @@ export default function InboxPage() {
                 )}
               </div>
 
-              <div className="shrink-0 border-t border-border p-3">
+              <div className="shrink-0 border-t-2 border-foreground pt-3">
                 {replyWindow && (
                   <p
                     className={`mb-2 text-xs ${
