@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { getRequestIp, hashClickIp } from "@/lib/tracking/server";
+import { publishEvent } from "@/lib/webhooks";
 
 type RedirectRouteProps = {
   params: Promise<{ slug: string }>;
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest, { params }: RedirectRouteProps) 
     return NextResponse.redirect(new URL("/", request.url), { status: 302 });
   }
 
-  await prisma.linkClick.create({
+  const click = await prisma.linkClick.create({
     data: {
       workspaceId: trackedLink.workspaceId,
       automationId: trackedLink.automationId,
@@ -37,6 +38,13 @@ export async function GET(request: NextRequest, { params }: RedirectRouteProps) 
       userAgent: request.headers.get("user-agent"),
       referrer: request.headers.get("referer"),
     },
+  });
+  void publishEvent(trackedLink.workspaceId, "link.opened", {
+    click_id: click.id,
+    campaign_id: trackedLink.automationId,
+    instagram_account_id: trackedLink.automation.instagramAccountId,
+    link_id: trackedLink.id,
+    destination_url: trackedLink.destinationUrl,
   });
 
   return NextResponse.redirect(trackedLink.destinationUrl, { status: 302 });
