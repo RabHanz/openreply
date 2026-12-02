@@ -6,7 +6,7 @@
 
 Self-hosted Instagram comment-to-DM automation.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![License: AGPL-3.0 (new code) and MIT (upstream)](https://img.shields.io/badge/License-AGPL--3.0%20%2B%20MIT-black.svg)](LICENSE)
 [![Built with Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
 
 </div>
@@ -62,13 +62,13 @@ The honest version: the code deploys in minutes, but the Meta app setup is the p
 
 This is the part people skip. There is no shared instance to join — the button below creates *your* deployment, on *your* domain, which is the only thing your Meta app is allowed to talk to.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/RabHanz/openreply)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/RabHanz/slipnote)
 
 ### Run it locally
 
 ```bash
-git clone https://github.com/RabHanz/openreply.git
-cd openreply   # the repository keeps its old name for now
+git clone https://github.com/RabHanz/slipnote.git
+cd slipnote
 npm install
 cp .env.example .env      # then fill in the values, see docs/setup.md
 docker-compose up -d      # starts Postgres and Redis
